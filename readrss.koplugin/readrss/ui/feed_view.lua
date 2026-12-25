@@ -36,6 +36,8 @@ local VerticalSpan    = require("ui/widget/verticalspan")
 local _               = require("readrss/ui/zh")
 
 -- ── Date-based sort helper ──────────────────────────────────────────────────
+local Diagnostic = require("readrss/data/diagnostic")
+local Memory = require("readrss/data/memory")
 local Date = require("readrss/data/date")
 local Network = require("readrss/data/network")
 local parseDate = Date.parse
@@ -220,7 +222,9 @@ function QuickRSSUI:init()
 
     -- Load from cache immediately (non-blocking).  If the cache is empty the
     -- user will see a prompt to tap the refresh button.
+    Diagnostic.stage("layout constructed; loading cache")
     self:_loadFromCache()
+    Diagnostic.stage("cache and list ready")
 end
 
 function QuickRSSUI:_title()
@@ -247,9 +251,12 @@ end
 -- Load articles from the on-disk cache and display them immediately.
 -- Shows a prompt if the cache is empty.
 function QuickRSSUI:_loadFromCache()
+    Diagnostic.stage("reading article cache")
     local max_age = Config.getArticleSettings().max_cache_age_days
     local articles = Cache.loadArticles(max_age)
+    Memory.collect()
     self.articles=articles
+    Diagnostic.stage("cache loaded: "..#articles.." entries")
     self.filtered=nil
     if #articles == 0 then
         self:_showStatus(self.filter_today and "今日暂无新闻。\n打开菜单刷新新闻。" or _("No articles yet.\nOpen the menu to fetch."))
@@ -340,6 +347,7 @@ function QuickRSSUI:_fetch(retry_only)
                     self:_updateTitle()
                     self._last_refresh=state
                     Cache.saveArticles(self.articles)
+                    if Cache.pruneOrphanedBodies then Cache.pruneOrphanedBodies(self.articles,false) end
                     if #self.articles==0 and not self._reading then
                         self:_showStatus("暂无文章，请检查订阅源。")
                     elseif not self._reading then self:_applyFilter(true) end
@@ -485,6 +493,12 @@ function QuickRSSUI:_openMenu()
                 elseif self._last_refresh and #self._last_refresh.failed_feeds>0 then
                     UIManager:nextTick(function() self:_fetch(true) end)
                 else self:_notify("没有需要重试的源") end
+            end }},
+            {{ text = self.safe_thumbnails and "诊断模式：启用封面" or "诊断模式：暂停封面", callback=function()
+                UIManager:close(dialog)
+                self.safe_thumbnails=not self.safe_thumbnails
+                Diagnostic.stage(self.safe_thumbnails and "thumbnail disabled for session" or "thumbnail enabled for session")
+                self:_populateItems()
             end }},
             {{ text = "RSSHub 订阅中心", callback = function()
                 UIManager:close(dialog)
@@ -657,11 +671,11 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.1\n"
+        text = "ReadRSS v1.0.2\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
-            .. "订阅文件：koreader/quickrss/feeds.opml。\n"
-            .. "替换插件时请保留 quickrss 数据目录。",
+            .. "订阅文件：koreader/readrss/feeds.opml。\n"
+            .. "独立数据目录与内存保护。\n"..Memory.describe(),
     })
 end
 
@@ -849,6 +863,7 @@ function QuickRSSUI:_populateItems()
     -- Clear stale widgets and invalidate the cached layout size
     self.article_list:clear()
     self.article_list:resetLayout()
+    if self._page_turn_count and self._page_turn_count%5==0 or Memory.concurrency()==1 then Memory.collect() end
 
     local start_idx   = (self.show_page - 1) * self.items_per_page + 1
     local end_idx     = math.min(start_idx + self.items_per_page - 1, total)
@@ -862,9 +877,17 @@ function QuickRSSUI:_populateItems()
     self.list_spacer.width = extra_px
 
     local art_settings = require("readrss/data/config").getArticleSettings()
+    if self.safe_thumbnails then
+        -- Copy, never mutate/save the user's existing thumbnail preference.
+        local copy={}
+        for k,v in pairs(art_settings) do copy[k]=v end
+        copy.thumbnails_enabled=false
+        art_settings=copy
+    end
+    Diagnostic.stage("rendering list page "..tostring(self.show_page))
     for i = start_idx, end_idx do
         local art=articles[i]
-        if art.image_path and lfs.attributes(art.image_path,"mode")~="file" then art.image_path=nil end
+        if not self.safe_thumbnails and art.image_path and lfs.attributes(art.image_path,"mode")~="file" then art.image_path=nil end
         if art_settings.thumbnails_enabled and art.image_url then
             local cached=Images.getCachedImage(art.image_url)
             if cached then art.image_path=Images.IMAGE_DIR.."/"..cached end
@@ -925,6 +948,7 @@ function QuickRSSUI:_populateItems()
     end
 
     self:_queueThumbnails(articles,start_idx,end_idx,art_settings)
+    Diagnostic.stage("list constructed")
 
     -- Update footer controls
     self.page_label:setText(T(_("Page %1 of %2"), self.show_page, self.pages))
@@ -989,6 +1013,9 @@ function QuickRSSUI:onClose()
     self:_cancelThumbs()
     Cache.saveArticles(self.articles)
     UIManager:close(self)
+    if self.free then self:free() end
+    self.articles=nil;self.filtered=nil
+    Memory.collect()
 end
 
 return QuickRSSUI

@@ -6,7 +6,8 @@ local DataStorage = require("datastorage")
 local lfs = require("libs/libkoreader-lfs")
 local buffer = require("string.buffer")
 local logger = require("logger")
-local dir = DataStorage:getDataDir() .. "/quickrss/workers"
+local Memory = require("readrss/data/memory")
+local dir = DataStorage:getDataDir() .. "/readrss/workers"
 lfs.mkdir(dir)
 local Worker = { pending = {}, running = {}, seq = 0, max = 3 }
 local session = tostring(os.time()) .. "-" .. tostring({}):gsub("[^%w]", "")
@@ -77,12 +78,18 @@ function Worker:_poll()
             ffiutil.terminateSubProcess(job.pid)
         end
     end
-    while #self.running < self.max and #self.pending > 0 do
-        local index = 1
-        for i = 2, #self.pending do
-            if self.pending[i].priority > self.pending[index].priority then index = i end
+    local max=math.min(self.max,Memory.concurrency())
+    while #self.running < max and #self.pending > 0 do
+        -- Heavy tasks (thumbnail/reader) are serialized; feeds still use
+        -- all available slots when no image/reader job is running.
+        local heavy=false
+        for _,job in ipairs(self.running) do if job.priority>=2 then heavy=true;break end end
+        local index
+        for i,job in ipairs(self.pending) do
+            if (not heavy or job.priority<2) and (not index or job.priority>self.pending[index].priority) then index=i end
         end
-        self:_start(table.remove(self.pending, index))
+        if not index then break end
+        self:_start(table.remove(self.pending,index))
     end
     if #self.pending == 0 and #self.running == 0 and self.awake then
         self.awake = false

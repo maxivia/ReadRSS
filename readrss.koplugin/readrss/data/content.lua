@@ -31,8 +31,10 @@ function C.plain(s)
 end
 function C.readable(a)
     if type(a)~="table" or C.plain(a.title)=="" then return false end
+    if a._body_ref and a._body_readable and not a._body_dirty then return true end
     local title=C.plain(a.title)
-    for _,key in ipairs({"content","full_text","snippet"}) do
+    -- Check the short snippet first to avoid processing full HTML on each list paint.
+    for _,key in ipairs({"snippet","content","full_text"}) do
         local p=C.plain(a[key])
         if p~="" and p~=title then return true end
     end

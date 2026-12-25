@@ -33,7 +33,7 @@ local Screen = Device.screen
 -- Module-level cache: image_path → precomputed cover_scale.
 -- Persists across page turns so the expensive probe decode is only done once
 -- per image per session, not twice per card on every page turn.
-local _cover_scale_cache = {}
+local Images = require("readrss/data/images")
 
 -- Extract a short human-readable date from RSS pubDate or Atom ISO-8601.
 local function formatDate(raw)
@@ -81,7 +81,7 @@ function ArticleItem:init()
     -- ── Dynamic font faces based on card_font_size setting ──────────────────
     local s = self.art_settings
         or require("readrss/data/config").getArticleSettings()
-    local sz = s.card_font_size
+    local sz = math.max(8,math.min(32,tonumber(s.card_font_size) or 14))
     local title_face   = self.article.read
         and Font:getFace("smallinfofont", sz + 1)
         or  Font:getFace("smallinfofontbold", sz + 1)
@@ -98,48 +98,23 @@ function ArticleItem:init()
         and lfs.attributes(self.article.image_path, "mode") == "file"
     local thumb
     if has_thumb then
-        -- Look up the precomputed cover_scale; only probe if this is the
-        -- first time we've seen this image this session.
-        local cover_scale = _cover_scale_cache[self.article.image_path]
-        if not cover_scale then
-            local ok, result = pcall(function()
-                local probe = ImageWidget:new{
-                    file          = self.article.image_path,
-                    width         = THUMB_W,
-                    height        = THUMB_H,
-                    scale_factor  = 0,
-                    file_do_cache = false,
-                }
-                probe:getSize()
-                local fitted_w  = probe:getCurrentWidth()
-                local fitted_h  = probe:getCurrentHeight()
-                local fit_scale = probe:getScaleFactor()
-                probe:free()
-                if fitted_w > 0 and fitted_h > 0 then
-                    return fit_scale * math.max(THUMB_W / fitted_w, THUMB_H / fitted_h)
-                end
-                return nil
-            end)
-            if ok and result then
-                cover_scale = result
-                _cover_scale_cache[self.article.image_path] = cover_scale
-            else
-                has_thumb = false
-            end
-        end
-
-        if has_thumb and cover_scale then
+        local w,h=Images.safeFile(self.article.image_path)
+        if w and h then
+            -- KOReader already supports crop_to_fit. Decode once, not once to
+            -- measure and again to render. Tall panoramas use fit to avoid huge
+            -- scaled buffers; normal photos retain the original 16:9 crop.
             local ok, widget=pcall(function()
                 return FrameContainer:new{
                     padding=0,margin=0,bordersize=0,
                     background=Blitbuffer.COLOR_LIGHT_GRAY,
                     ImageWidget:new{file=self.article.image_path,width=THUMB_W,height=THUMB_H,
-                        scale_factor=cover_scale,file_do_cache=false},
+                        scale_factor=0,crop_to_fit=w/h>=0.4 and w/h<=4,file_do_cache=false},
                 }
             end)
             if ok then thumb=widget else has_thumb=false end
+        else
+            has_thumb=false
         end
-
     end
 
     if not thumb and self.thumb_pending then
@@ -157,13 +132,14 @@ function ArticleItem:init()
     local text_w = has_thumb
         and (self.width - THUMB_W - PAD * 3)   -- thumb + left/mid/right gaps
         or  (self.width - PAD * 2)              -- just left/right padding
+    text_w=math.max(1,text_w)
 
     -- Meta line: "Source · Date" in small font above the title
     local meta_parts = {}
     if self.article.source and self.article.source ~= "" then
-        table.insert(meta_parts, self.article.source)
+        table.insert(meta_parts, tostring(self.article.source))
     end
-    local fmt_date = formatDate(self.article.date)
+    local fmt_date = formatDate(type(self.article.date)=="string" and self.article.date or nil)
     if fmt_date then table.insert(meta_parts, fmt_date) end
 
     local meta_widget = nil
@@ -181,7 +157,7 @@ function ArticleItem:init()
     -- rendered lines, so a one-line title doesn't leave a blank second-line gap.
     -- TITLE_H is still the ceiling — long titles are capped at 2 lines.
     local title_widget = TextBoxWidget:new{
-        text          = self.article.title,
+        text          = type(self.article.title)=="string" and self.article.title or "",
         face          = title_face,
         width         = text_w,
         height        = TITLE_H,
@@ -196,11 +172,11 @@ function ArticleItem:init()
     local gap_h = meta_widget and math.floor(PAD / 4) or math.floor(PAD / 2)
     local adj_snippet_h  = TEXT_COL_H - actual_title_h - gap_h - meta_h
 
-    local snippet_widget = TextBoxWidget:new{
-        text      = self.article.snippet,
+    local snippet_widget = adj_snippet_h > 0 and TextBoxWidget:new{
+        text      = type(self.article.snippet)=="string" and self.article.snippet or "",
         face      = snippet_face,
         width     = text_w,
-        height    = math.max(0, adj_snippet_h),
+        height    = adj_snippet_h,
         alignment = "left",
     }
 
@@ -213,7 +189,7 @@ function ArticleItem:init()
     else
         table.insert(text_column, VerticalSpan:new{ width = math.floor(PAD / 2) })
     end
-    table.insert(text_column, snippet_widget)
+    if snippet_widget then table.insert(text_column, snippet_widget) end
 
     -- ── Full row: thumbnail (if any) anchored top-left, text column beside it ─
     local row_content = HorizontalGroup:new{ align = "top" }

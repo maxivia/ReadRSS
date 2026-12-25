@@ -6,7 +6,7 @@
 -- can be edited on a computer or imported from another RSS reader.
 -- All other settings (article limits, reader prefs) live in settings.lua.
 --
--- All data lives under <koreader data dir>/quickrss/
+-- All data lives under <koreader data dir>/readrss/
 --
 -- Public API:
 --   Config.getFeeds()                    → { { name, url }, … }
@@ -21,7 +21,7 @@ local lfs         = require("libs/libkoreader-lfs")
 local LuaSettings = require("luasettings")
 local OPML        = require("readrss/data/opml")
 
-local BASE_DIR      = DataStorage:getDataDir() .. "/quickrss"
+local BASE_DIR      = DataStorage:getDataDir() .. "/readrss"
 lfs.mkdir(BASE_DIR)  -- no-op if already exists
 local SETTINGS_FILE = BASE_DIR .. "/settings.lua"
 

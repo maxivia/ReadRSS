@@ -12,8 +12,11 @@
 local DataStorage = require("datastorage")
 local lfs         = require("libs/libkoreader-lfs")
 local logger      = require("logger")
+local Info = require("readrss/data/image_info")
+local Memory = require("readrss/data/memory")
 
-local IMAGE_DIR = DataStorage:getDataDir() .. "/quickrss/images"
+local IMAGE_DIR = DataStorage:getDataDir() .. "/readrss/images"
+lfs.mkdir(DataStorage:getDataDir().."/readrss")
 lfs.mkdir(IMAGE_DIR)  -- no-op if already exists
 
 -- Non-cryptographic hash → stable 8-char hex filename prefix.
@@ -41,32 +44,48 @@ local function imageExt(bytes)
     return nil
 end
 
-local function getCachedImage(url)
-    if type(url)~="string" then return nil end
-    url=decodeUrl(url)
-    local hash=urlHash(url)
-    for _, ext in ipairs({"jpg","jpeg","png","gif","webp"}) do
+local function safeFile(path,limit)
+    if type(path)~="string" then return end
+    local f=io.open(path,"rb")
+    if not f then return end
+    local size=f:seek("end")
+    if not size or size>6*1024*1024 then f:close();return end
+    f:seek("set",0)
+    -- JPEG metadata can be large; 128KiB bounds the header read. GIF is
+    -- accepted only if complete and static, to avoid decoding many frames.
+    local header=f:read(math.min(size,128*1024)) or ""
+    f:close()
+    return Info.safe(header,limit or Memory.imagePixelLimit())
+end
+local function locateCached(url)
+    if type(url)~="string" then return end
+    local hash=urlHash(decodeUrl(url))
+    for _,ext in ipairs({"jpg","jpeg","png","gif","webp"}) do
         local filename=hash.."."..ext
         local f=io.open(IMAGE_DIR.."/"..filename,"rb")
-        if f then
-            local header=f:read(16) or ""
-            f:close()
-            if imageExt(header) then return filename end
-        end
+        if f then f:close();return filename end
     end
+end
+local function getCachedImage(url)
+    local filename=locateCached(url)
+    if filename and safeFile(IMAGE_DIR.."/"..filename) then return filename end
 end
 
 local function downloadImage(url)
     if type(url)~="string" or not url:match("^https?://") then return nil end
     url=decodeUrl(url)
-    local cached=getCachedImage(url)
-    if cached then return cached end
+    local cached=locateCached(url)
+    if cached then
+        if safeFile(IMAGE_DIR.."/"..cached) then return cached end
+        return nil -- do not keep downloading an unsafe/oversized existing image
+    end
     local bytes = require("readrss/data/network").get(url,{
         block=4,total=8,limit=6*1024*1024,accept="image/*, */*;q=0.1",
     })
     if not bytes then return nil end
     local ext=imageExt(bytes)
-    if not ext then return nil end
+    if not ext or not Info.safe(bytes,Memory.imagePixelLimit()) then return nil end
+    if ext=="gif" and #bytes>128*1024 then return nil end
     local fname=urlHash(url).."."..ext
     local path=IMAGE_DIR.."/"..fname
     local pid=""
@@ -121,6 +140,7 @@ end
 
 return {
     IMAGE_DIR       = IMAGE_DIR,
+    safeFile        = safeFile,
     downloadImage   = downloadImage,
     getCachedImage  = getCachedImage,
     localizeImages  = localizeImages,

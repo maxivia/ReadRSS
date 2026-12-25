@@ -1,59 +1,19 @@
-ReadRSS 1.0.1 | 文石 / KOReader 中文新闻阅读器
-基于 qewer33/quickrss.koplugin（MIT License），由原项目的独立优化版本演进。
-原项目：https://github.com/qewer33/quickrss.koplugin
-官方 RSSHub 目录数据：https://docs.rsshub.app/routes.json
-RSSHub 源码：https://github.com/DIYgod/RSSHub
-不是 RSSHub 或 KOReader 的官方产品。
-
-【更新安装】
+ReadRSS v1.0.2 | 独立数据目录 + 内存优化
 1. 完全退出 KOReader。
-2. 打开文石内部存储/koreader/plugins/。
-3. 把旧 quickrss.koplugin 文件夹移动到 plugins 之外备份。
-4. 解压本包，把新的 readrss.koplugin 整个目录复制进 plugins。
-   正确路径：内部存储/koreader/plugins/readrss.koplugin/main.lua
-5. ReadRSS 现在有独立标识 readrss；请勿同时启用旧 quickrss.koplugin。
-   保留 koreader/quickrss/ 数据目录中的 feeds.opml、settings.lua、cache.lua 和 images。
-   升级前建议备份数据目录。不需要重导 63 个源。
-6. 重启 KOReader，菜单 → ReadRSS → 关于，可确认 v1.0.1。
-7. 原 SimpleUI 快捷操作使用的 Dispatcher 动作 ID 不变，
-   已配置的图标和操作可继续使用，名称如仍显示 QuickRSS 可在 SimpleUI 手动改为 ReadRSS。
-8. 如需回退，完全退出并移走新版插件，恢复旧文件夹。
-   此后只更新 Storefront 中由 maxivia/ReadRSS 仓库提供的 ReadRSS。
+2. 将旧 plugins/readrss.koplugin 备份至插件目录外。老版改装 quickrss.koplugin 可移出插件目录。
+3. 新建 koreader/readrss 文件夹。需要继承订阅时，从 quickrss 复制 feeds.opml 和 settings.lua；
+   如需历史、收藏及已读记录，可另复制 cache.lua、cache.lua.old（存在时）和 images 文件夹。
+   不要复制运行中的 workers 文件夹；不要删除或移动原 quickrss 数据目录。
+4. 解压本包，放入新的 readrss.koplugin 目录，重启 KOReader。
+5. 在插件菜单或 SimpleUI 里打开 ReadRSS 新闻。旧快捷动作只有原 QuickRSS 未启用时兼容。
+6. 首次转换旧缓存会将正文逐条写入 readrss/bodies；列表此后只保留索引，真正打开才装载一篇正文。
+   若旧缓存太大，先只复制订阅和设置，再在内存充足时迁移缓存。原目录不会自动修改。
+7. 正常封面功能继续开启；若内存不足，较大/动图不内嵌，正文保留原图链接或单图预览。
+   左上菜单「诊断模式：暂停封面」可临时关闭封面，不改变原有永久设置。
+8. 如崩溃，发 koreader/readrss/readrss-startup.log。关于页可看可用 RAM、进程 RSS 和 Lua 内存。
+   Android 系统强杀或原生库错误不一定有 Lua 日志，需实际 BOOX 验证。
 
-【阅读与排版】
-- 正文顶栏只保留设置和关闭按钮，正文里保留完整标题。
-  点击顶栏中间空白处仍可打开收藏、复制链接、二维码和「尝试获取全文」等操作。
-- 上下篇按钮固定高度、单行显示，使用实际字体宽度自动省略长标题。
-- Android 原生键映射：音量上=上一篇，音量下=下一篇；列表中是上一页/下一页。
-  若 KOReader 设置为忽略音量键（交由系统调音量），请关闭该设置。设备具体键映射需实机测试。
-- 最后一页剩余新闻从顶部按正常卡片间距排列，多余空间全部放到列表下方。
-- 无标题、无有效正文/摘要、仅责任编辑、纯视频等空内容不计入显示和分页。
-  正常短新闻仍显示，旧缓存中的收藏记录没有被批量删除。
-- 无意义空段、连续空行及不支持的媒体嵌入清理。保留正文、标题、图片和原链接。
-- 需要全文时点击顶栏空白 → 尝试获取全文（使用设置里的全文服务）。
-  仅按需执行，不重新整批提取。失败或返回内容更短就保留原文。
-- 旧版三并发后台请求、取消、限流跳过、图片按需、离线缓存仍有效。
+保留：新闻今日/全部、RSSHub 官方订阅中心、每日目录更新、原有卡片和阅读排版、单行上下篇、音量键。
+不新增每个源篇数限制；保留原来的用户配置。内存不足时仅调整并发与图片预算。
 
-【RSSHub 官方订阅中心】
-- QuickRSS/ReadRSS 左上角菜单 → RSSHub 订阅中心。
-- 随包提供 2026-12-25 官方路由目录快照（4,060 个路由）。
-  只保存路由名称、示例、分类、参数和简要说明等元数据，绝不执行远端代码。
-- 每天第一次联网打开目录时，如缓存不是当天版本，在后台读取官方 routes.json；
-  可手动检查更新。失败自动保留之前的目录。不会唤醒休眠设备，不会自动添加订阅。
-- 按分类浏览，或搜索 IT之家、掘金、央视等。选择具体路由后可看参数说明，
-  编辑官方示例路径中的参数，再测试是否正常返回 RSS。
-- 测试返回有效 RSS 后，再点添加订阅，写入原 OPML；重复完整 URL 会被阻止。
-  有些路由当前可能无内容、需要服务器配置或因网络不可达，目录存在不保证成功。
-- 「RSSHub 实例」可调整为官方 https://rsshub.app、自己使用的公共实例或 NAS 的 HTTP 地址。
-  首次优先使用已有 RSSHub 订阅的实例。改变实例仅用于以后新增订阅，不改动旧源。
-- 自动更新的是路由目录，不是 ReadRSS 软件本身；现有新闻仍按原来的刷新方式更新。
-- 路由目录独立存储于 koreader/quickrss/rsshub_catalog.json，升级保留。
-  完整的官方说明：https://docs.rsshub.app/
-
-【验证】
-27 个 Lua 文件语法检查；实际模块模拟 63 订阅、超时与取消、缓存保护；
-HTTP/HTTPS 重定向、限流、图片格式、按需全文；空新闻过滤；上下篇键事件；
-原标题/固定单行底栏以及末页留白；今日/全部分页；SimpleUI 动作 ID；
-官方 HTTP 200 获取 4,060 路由、目录规范化、分类、搜索、实例和路径参数、
-模拟每日更新、失败保留缓存，以及实际订阅中心 UI 入口模拟测试均通过。
-尚未在你的真实 BOOX / Android KOReader 上运行，请作为可回退实机测试版。
+完整说明、开源许可和上游链接见 README.md。未在真实文石完成测试。

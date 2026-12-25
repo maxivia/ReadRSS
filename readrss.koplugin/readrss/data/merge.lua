@@ -18,8 +18,9 @@ function Merge.feed(list, incoming, dismissed, now)
                     if art[field] and art[field] ~= "" and (field~="source" or not old.source) then old[field]=art[field] end
                 end
                 if not old.image_url then old.image_url=art.image_url end
-                if not old._qr_enriched and #(art.content or "") > #(old.content or "") then
+                if not old._qr_enriched and #(art.content or "") > math.max(#(old.content or ""), tonumber(old._body_size) or 0) then
                     old.content, old.full_text, old.snippet = art.content, art.full_text, art.snippet
+                    old._body_dirty=true
                 end
             else
                 art.fetched_at = now

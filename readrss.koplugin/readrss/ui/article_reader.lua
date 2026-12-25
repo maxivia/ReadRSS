@@ -132,6 +132,8 @@ end
 
 -- ─────────────────────────────────────────────────────────────────────────────
 local Cache = require("readrss/data/cache")
+local Memory = require("readrss/data/memory")
+local Diagnostic = require("readrss/data/diagnostic")
 local Worker = require("readrss/data/worker")
 local Parser = require("readrss/data/parser")
 local ArticleReader = InputContainer:extend{
@@ -142,6 +144,7 @@ local ArticleReader = InputContainer:extend{
 }
 
 function ArticleReader:init()
+    if Cache.hydrate then self._body_unavailable=not Cache.hydrate(self.article) and self.article._body_ref~=nil end
     local screen_w = Screen:getWidth()
     local screen_h = Screen:getHeight()
 
@@ -288,13 +291,19 @@ end
 function ArticleReader:_buildHtml()
     local article_images_enabled = Config.getArticleSettings().article_images_enabled
     local content_parts = {}
+    local remaining_pixels=Memory.articlePixelBudget()
+    local function admit(name)
+        local w,h=Images.safeFile(IMAGE_DIR.."/"..name)
+        if w and h and w*h<=remaining_pixels then remaining_pixels=remaining_pixels-w*h;return true end
+        return false
+    end
 
     -- Banner image rendered inside the HTML content
     if article_images_enabled and self.article.image_url then
         local fname = Images.getCachedImage(self.article.image_url)
-        if fname then
+        if fname and admit(fname) then
             table.insert(content_parts,
-                '<a class="img-link" href="quickrss-img:' .. fname .. '">'
+                '<a class="img-link" href="readrss-img:' .. fname .. '">'
                 .. '<img src="' .. fname .. '" style="width:100%">'
                 .. '</a>')
         end
@@ -328,7 +337,11 @@ function ArticleReader:_buildHtml()
     -- Use raw HTML content; fall back to wrapping full_text if content is empty.
     local body = self.article.content or ""
     if body == "" then
-        body = "<p>" .. (self.article.full_text or _("No content available.")) .. "</p>"
+        if self._body_unavailable then
+            body="<p>当前内存不足或正文缓存不可读；原缓存未删除，可稍后重试。</p><p>"..escapeHtml(self.article.snippet or "").."</p>"
+        else
+            body = "<p>" .. (self.article.full_text or _("No content available.")) .. "</p>"
+        end
     end
 
     -- Remove any leading heading that duplicates the article title (we already
@@ -374,8 +387,14 @@ function ArticleReader:_buildHtml()
             local src=tag:match('%s[Ss][Rr][Cc]%s*=%s*"([^"]+)"')
                 or tag:match("%s[Ss][Rr][Cc]%s*=%s*'([^']+)'")
             if src and src:match("^%x+%.%a+$") then
-                local f=io.open(IMAGE_DIR.."/"..src,"rb")
-                if f then f:close(); return tag end
+                if admit(src) then return tag end
+                if Images.safeFile(IMAGE_DIR.."/"..src) then
+                    return '<p><a href="readrss-img:'..src..'">查看图片（为节省内存暂不内嵌）</a></p>'
+                end
+                return '<p>图片过大或格式不支持，已暂缓显示。</p>' 
+            end
+            if src and src:match("^https?://") then
+                return '<p><a href="'..escapeHtml(src)..'">查看原图（未内嵌）</a></p>'
             end
             return ""
         end)
@@ -392,7 +411,7 @@ function ArticleReader:_buildHtml()
         -- Wrap <img> tags in tappable links for full-screen preview.
         body = body:gsub('(<img[^>]*src%s*=%s*")([^"]+)("[^>]*/?>)',
             function(pre, src, post)
-                return '<a class="img-link" href="quickrss-img:' .. src .. '">'
+                return '<a class="img-link" href="readrss-img:' .. src .. '">'
                     .. pre .. src .. post .. '</a>'
             end)
     else
@@ -439,8 +458,14 @@ function ArticleReader:_applyPrefs(prefs)
     self.prefs = prefs
     local old=self.layout_group[self.scroll_idx]
     local ratio=old and old.getCurrentRatio and old:getCurrentRatio() or 0
-    self.layout_group[self.scroll_idx] = ScrollHtmlWidget:new{
-        html_body               = self.html,
+    -- Release the previous MuPDF document/BlitBuffers before allocating a
+    -- replacement. Do not have two complete HTML readers alive at once.
+    if old and old.free then old:free() end
+    self.layout_group[self.scroll_idx]=nil
+    Memory.collect()
+    local function create(html)
+        return ScrollHtmlWidget:new{
+        html_body               = html,
         css                     = makeCSS(prefs),
         width                   = self.scroll_w,
         height                  = self.scroll_h,
@@ -450,8 +475,15 @@ function ArticleReader:_applyPrefs(prefs)
         html_link_tapped_callback = function(link)
             self:_onLinkTapped(link)
         end,
-    }
-    if old and old.free then old:free() end
+        }
+    end
+    local ok,replacement=xpcall(function() return create(self.html) end,Diagnostic.trace)
+    if not ok then
+        Diagnostic.stage("reader reflow error: "..tostring(replacement):sub(1,3000))
+        Memory.collect()
+        replacement=create(self.html:gsub("<[Ii][Mm][Gg][^>]*>",""))
+    end
+    self.layout_group[self.scroll_idx]=replacement
     self.layout_group:resetLayout()
     local current=self.layout_group[self.scroll_idx]
     if ratio>0 and current.scrollToRatio then current:scrollToRatio(ratio) end
@@ -461,9 +493,14 @@ end
 function ArticleReader:_onLinkTapped(link)
     if not link or not link.uri then return end
 
-    local img_file = link.uri:match("^quickrss%-img:(.+)$")
+    local img_file = link.uri:match("^readrss%-img:(.+)$")
     if img_file and img_file:match("^%x+%.%a+$") then
         local path = IMAGE_DIR .. "/" .. img_file
+        if not Images.safeFile(path) then
+            UIManager:show(Notification:new{text="图片过大或当前可用内存不足，暂不打开。"})
+            return
+        end
+        Memory.collect()
         UIManager:show(ImageViewer:new{
             file           = path,
             fullscreen     = true,
@@ -565,6 +602,10 @@ function ArticleReader:onClose()
     self._reader_closed=true
     Worker:cancel(self)
     UIManager:close(self)
+    if self.free then self:free() end
+    self.html=nil
+    if Cache.releaseBody then Cache.releaseBody(self.article) end
+    Memory.collect()
     -- Full e-ink flash so the feed list underneath redraws without ghosting.
     UIManager:setDirty(nil, "full")
     if not self._navigating and self.on_close then
@@ -581,6 +622,10 @@ function ArticleReader:onShow()
 end
 
 function ArticleReader:_loadAssets(force)
+    if self._body_unavailable then
+        if force then UIManager:show(Notification:new{text="请退出并在内存充足时重新打开，避免覆盖未读取的原正文。"}) end
+        return
+    end
     local settings=Config.getArticleSettings()
     if not force and not settings.fulltext_enabled and not settings.article_images_enabled then return end
     local NetworkMgr=require("ui/network/manager")
@@ -607,7 +652,9 @@ function ArticleReader:_loadAssets(force)
         if self._reader_closed then return end
         if force then UIManager:show(Notification:new{text=a and a._qr_enriched and "已获取更完整的正文" or "未获取到更完整的正文，保留原内容"}) end
         if not a then return end
-        local changed=a.content~=article.content or a.image_path~=article.image_path
+        local body_changed=a.content~=article.content or a.full_text~=article.full_text
+        local changed=body_changed or a.image_path~=article.image_path
+        if body_changed then article._body_dirty=true;self._body_unavailable=false end
         for _, field in ipairs({"content","full_text","snippet","image_url","image_path","_qr_enriched"}) do
             if a[field]~=nil then article[field]=a[field] end
         end
@@ -662,6 +709,10 @@ function ArticleReader:_navigateTo(new_idx)
     self._reader_closed=true
     Worker:cancel(self)
     UIManager:close(self)
+    if self.free then self:free() end
+    self.html=nil
+    if Cache.releaseBody then Cache.releaseBody(self.article) end
+    Memory.collect()
     UIManager:show(ArticleReader:new{
         article       = target,
         articles      = self.articles,
