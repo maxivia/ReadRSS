@@ -663,7 +663,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.3-test.8\n"
+        text = "ReadRSS v1.0.3-test.9\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"
@@ -722,17 +722,8 @@ end
 
 -- Open a dialog to pick feed filter and unread toggle.
 function QuickRSSUI:_openFilterDialog()
-    -- Collect unique actual feed names from cached articles; include current
-    -- selection even if its last article was removed.
-    local seen,feed_names = {},{}
-    for _, art in ipairs(self.articles) do
-        if type(art.source)=="string" and art.source~="" and not seen[art.source] then
-            seen[art.source]=true
-            table.insert(feed_names, art.source)
-        end
-    end
-    if self.filter_feed and not seen[self.filter_feed] then table.insert(feed_names,self.filter_feed) end
-    table.sort(feed_names)
+    -- Read the live OPML on every opening, independent of cached news.
+    local feed_names = MenuLabels.feedNames(Config.getFeeds(),self.articles,self.filter_feed)
     local item=MenuLabels.item
     local dialog
     local function selectFeed(name)

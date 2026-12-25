@@ -44,3 +44,14 @@ btn.enabled=false;assert(M.tapWithoutFlash(btn) and n==1)
 btn.enabled=true;btn.readonly=true;assert(M.tapWithoutFlash(btn)==nil and n==2)
 print("PASS: grouped headers, original font and one-tap no-inversion callback")
 print("PASS: source names, dot statuses, long UTF-8 labels, legacy measurement cleanup and checked icon entries")
+
+-- A freshly subscribed source must be offered before any news is cached.
+local configured={{name="新订阅"},{name="IT之家"},{name="IT之家"},{name=""}}
+local cached={{source="旧缓存"},{source="IT之家"},{source="旧缓存"},{source=false}}
+local names=M.feedNames(configured,cached,"当前源")
+local seen={}
+for _,name in ipairs(names) do assert(not seen[name]);seen[name]=true end
+assert(#names==4 and seen["新订阅"] and seen["IT之家"] and seen["旧缓存"] and seen["当前源"])
+assert(#M.feedNames(configured,{},nil)==2)
+assert(#M.feedNames({}, {}, nil)==0)
+print("PASS: live subscriptions appear before refresh; cached and selected names retained, duplicates removed")
