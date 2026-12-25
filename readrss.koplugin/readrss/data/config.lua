@@ -19,7 +19,7 @@
 local DataStorage = require("datastorage")
 local lfs         = require("libs/libkoreader-lfs")
 local LuaSettings = require("luasettings")
-local OPML        = require("modules/data/opml")
+local OPML        = require("readrss/data/opml")
 
 local BASE_DIR      = DataStorage:getDataDir() .. "/quickrss"
 lfs.mkdir(BASE_DIR)  -- no-op if already exists
@@ -41,7 +41,7 @@ local DEFAULT_ARTICLE_SETTINGS = {
     custom_dns             = false, -- use custom DNS resolver to bypass system DNS bugs
 }
 
--- Lazily opened so require("modules/config") doesn't touch the filesystem
+-- Lazily opened so require("readrss/config") doesn't touch the filesystem
 local _settings
 local function settings()
     if not _settings then

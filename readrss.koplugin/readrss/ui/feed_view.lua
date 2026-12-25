@@ -7,8 +7,8 @@ local Button          = require("ui/widget/button")
 local ButtonDialog    = require("ui/widget/buttondialog")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local InfoMessage     = require("ui/widget/infomessage")
-local Config          = require("modules/data/config")
-local Icons           = require("modules/ui/icons")
+local Config          = require("readrss/data/config")
+local Icons           = require("readrss/ui/icons")
 local Device          = require("device")
 local Font            = require("ui/font")
 local FrameContainer  = require("ui/widget/container/framecontainer")
@@ -18,13 +18,13 @@ local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan  = require("ui/widget/horizontalspan")
 local InputContainer  = require("ui/widget/container/inputcontainer")
 local LineWidget      = require("ui/widget/linewidget")
-local Cache           = require("modules/data/cache")
+local Cache           = require("readrss/data/cache")
 local lfs             = require("libs/libkoreader-lfs")
-local Parser          = require("modules/data/parser")
-local Worker          = require("modules/data/worker")
-local Merge           = require("modules/data/merge")
-local Content         = require("modules/data/content")
-local Images          = require("modules/data/images")
+local Parser          = require("readrss/data/parser")
+local Worker          = require("readrss/data/worker")
+local Merge           = require("readrss/data/merge")
+local Content         = require("readrss/data/content")
+local Images          = require("readrss/data/images")
 local Size            = require("ui/size")
 local T               = require("ffi/util").template
 local TextBoxWidget   = require("ui/widget/textboxwidget")
@@ -33,11 +33,11 @@ local TitleBar        = require("ui/widget/titlebar")
 local UIManager       = require("ui/uimanager")
 local VerticalGroup   = require("ui/widget/verticalgroup")
 local VerticalSpan    = require("ui/widget/verticalspan")
-local _               = require("modules/ui/zh")
+local _               = require("readrss/ui/zh")
 
 -- ── Date-based sort helper ──────────────────────────────────────────────────
-local Date = require("modules/data/date")
-local Network = require("modules/data/network")
+local Date = require("readrss/data/date")
+local Network = require("readrss/data/network")
 local parseDate = Date.parse
 
 -- Sort articles newest-first by parsed date.  Articles without a parseable
@@ -62,7 +62,7 @@ local function sortByDate(articles)
 end
 
 -- Pull in the card widget and the geometry constants it computed
-local ArticleItemModule = require("modules/ui/article_item")
+local ArticleItemModule = require("readrss/ui/article_item")
 local ArticleItem       = ArticleItemModule.ArticleItem
 local ITEM_HEIGHT       = ArticleItemModule.ITEM_HEIGHT
 local PAD               = ArticleItemModule.PAD
@@ -297,7 +297,7 @@ function QuickRSSUI:_fetch(retry_only)
             attempt=attempt+1
             Worker:submit(state, 1, 18, function()
                 if host and state.limited_hosts[host] then return nil,"HTTP 429 · 同一服务器已限流，本轮跳过" end
-                if settings.custom_dns then pcall(function() require("modules/lib/dns").install() end) end
+                if settings.custom_dns then pcall(function() require("readrss/lib/dns").install() end) end
                 return Parser.fetchFeed(feed,settings.items_per_feed)
             end,function(articles,err)
                 if self._closed or self._refresh~=state then return end
@@ -391,7 +391,7 @@ function QuickRSSUI:_queueThumbnails(articles, first, last, settings)
             local owner=self._thumb_owner
             self._thumb_pending[url]=true
             Worker:submit(owner, 2, 12, function()
-                if settings.custom_dns then pcall(function() require("modules/lib/dns").install() end) end
+                if settings.custom_dns then pcall(function() require("readrss/lib/dns").install() end) end
                 return Images.downloadImage(url)
             end,function(fname)
                 if self._closed or self._thumb_owner~=owner then return end
@@ -631,7 +631,7 @@ end
 -- Open the settings popup.  When it closes, re-render the feed list so
 -- toggling images takes effect immediately without a re-fetch.
 function QuickRSSUI:_openSettings()
-    local SettingsUI = require("modules/ui/settings")
+    local SettingsUI = require("readrss/ui/settings")
     UIManager:show(SettingsUI:new{
         on_close = function()
             if #self.articles > 0 then
@@ -642,13 +642,13 @@ function QuickRSSUI:_openSettings()
 end
 
 function QuickRSSUI:_openCatalog()
-    local CatalogUI=require("modules/ui/catalog_ui")
+    local CatalogUI=require("readrss/ui/catalog_ui")
     CatalogUI.open(function() self:_stopRefresh();self:_cancelThumbs();self:_loadFromCache() end)
 end
 
 -- Open the feed management popup.
 function QuickRSSUI:_openFeedList()
-    local FeedListUI = require("modules/ui/feed_list")
+    local FeedListUI = require("readrss/ui/feed_list")
     UIManager:show(FeedListUI:new{
         reload_callback = function() self:_stopRefresh(); self:_cancelThumbs(); self:_loadFromCache() end,
     })
@@ -657,7 +657,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.0\n"
+        text = "ReadRSS v1.0.1\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/quickrss/feeds.opml。\n"
@@ -823,7 +823,7 @@ end
 
 -- Long-press context menu for a single article.
 function QuickRSSUI:_showArticleMenu(article)
-    local ArticleMenu = require("modules/ui/article_menu")
+    local ArticleMenu = require("readrss/ui/article_menu")
     ArticleMenu.show(article, self.articles, function()
         self:_applyFilter(true)
     end)
@@ -861,7 +861,7 @@ function QuickRSSUI:_populateItems()
     local extra_px = math.max(0,self.list_h-content_h-gap*math.max(0,page_count-1))
     self.list_spacer.width = extra_px
 
-    local art_settings = require("modules/data/config").getArticleSettings()
+    local art_settings = require("readrss/data/config").getArticleSettings()
     for i = start_idx, end_idx do
         local art=articles[i]
         if art.image_path and lfs.attributes(art.image_path,"mode")~="file" then art.image_path=nil end
@@ -886,7 +886,7 @@ function QuickRSSUI:_populateItems()
                 Cache.saveArticles(self.articles)
                 UIManager:nextTick(function()
                     if self._closed then return end
-                    local ArticleReader=require("modules/ui/article_reader")
+                    local ArticleReader=require("readrss/ui/article_reader")
                     UIManager:show(ArticleReader:new{
                         article=article, articles=snapshot, article_index=i,
                         all_articles=self.articles,

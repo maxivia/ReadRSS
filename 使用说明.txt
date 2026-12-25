@@ -1,4 +1,4 @@
-ReadRSS 1.0.0 | 文石 / KOReader 中文新闻阅读器
+ReadRSS 1.0.1 | 文石 / KOReader 中文新闻阅读器
 基于 qewer33/quickrss.koplugin（MIT License），由原项目的独立优化版本演进。
 原项目：https://github.com/qewer33/quickrss.koplugin
 官方 RSSHub 目录数据：https://docs.rsshub.app/routes.json
@@ -9,16 +9,16 @@ RSSHub 源码：https://github.com/DIYgod/RSSHub
 1. 完全退出 KOReader。
 2. 打开文石内部存储/koreader/plugins/。
 3. 把旧 quickrss.koplugin 文件夹移动到 plugins 之外备份。
-4. 解压本包，把新的 quickrss.koplugin 整个目录复制进 plugins。
-   正确路径：内部存储/koreader/plugins/quickrss.koplugin/main.lua
-5. 注意名称改成 ReadRSS，但内部文件夹仍叫 quickrss.koplugin。
+4. 解压本包，把新的 readrss.koplugin 整个目录复制进 plugins。
+   正确路径：内部存储/koreader/plugins/readrss.koplugin/main.lua
+5. ReadRSS 现在有独立标识 readrss；请勿同时启用旧 quickrss.koplugin。
    保留 koreader/quickrss/ 数据目录中的 feeds.opml、settings.lua、cache.lua 和 images。
    升级前建议备份数据目录。不需要重导 63 个源。
-6. 重启 KOReader，菜单 → ReadRSS → 关于，可确认 v1.0.0。
+6. 重启 KOReader，菜单 → ReadRSS → 关于，可确认 v1.0.1。
 7. 原 SimpleUI 快捷操作使用的 Dispatcher 动作 ID 不变，
    已配置的图标和操作可继续使用，名称如仍显示 QuickRSS 可在 SimpleUI 手动改为 ReadRSS。
 8. 如需回退，完全退出并移走新版插件，恢复旧文件夹。
-   当前不要从 Storefront 更新原 QuickRSS，直到其更新关联切换到独立 ReadRSS 仓库。
+   此后只更新 Storefront 中由 maxivia/ReadRSS 仓库提供的 ReadRSS。
 
 【阅读与排版】
 - 正文顶栏只保留设置和关闭按钮，正文里保留完整标题。

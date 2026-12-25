@@ -9,17 +9,17 @@
 --     on_change – callback after any modification (toggle read, delete)
 
 local ButtonDialog   = require("ui/widget/buttondialog")
-local Cache          = require("modules/data/cache")
+local Cache          = require("readrss/data/cache")
 local Device         = require("device")
 local Font           = require("ui/font")
-local Icons          = require("modules/ui/icons")
+local Icons          = require("readrss/ui/icons")
 local Notification   = require("ui/widget/notification")
 local QRMessage      = require("ui/widget/qrmessage")
 local TextBoxWidget  = require("ui/widget/textboxwidget")
 local UIManager      = require("ui/uimanager")
 local VerticalGroup  = require("ui/widget/verticalgroup")
 local VerticalSpan   = require("ui/widget/verticalspan")
-local _              = require("modules/ui/zh")
+local _              = require("readrss/ui/zh")
 
 local Screen = require("device").screen
 

@@ -1,8 +1,8 @@
 -- A lightweight paginated browser for official RSSHub metadata.
-local Catalog=require("modules/data/catalog")
-local Config=require("modules/data/config")
-local Parser=require("modules/data/parser")
-local Worker=require("modules/data/worker")
+local Catalog=require("readrss/data/catalog")
+local Config=require("readrss/data/config")
+local Parser=require("readrss/data/parser")
+local Worker=require("readrss/data/worker")
 local UIManager=require("ui/uimanager")
 local Menu=require("ui/widget/menu")
 local InputDialog=require("ui/widget/inputdialog")

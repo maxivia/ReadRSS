@@ -12,7 +12,7 @@
 
 local Blitbuffer       = require("ffi/blitbuffer")
 local Button           = require("ui/widget/button")
-local Config           = require("modules/data/config")
+local Config           = require("readrss/data/config")
 local Device           = require("device")
 local Event            = require("ui/event")
 local FrameContainer   = require("ui/widget/container/framecontainer")
@@ -20,24 +20,24 @@ local Geom             = require("ui/geometry")
 local GestureRange     = require("ui/gesturerange")
 local HorizontalGroup  = require("ui/widget/horizontalgroup")
 local HorizontalSpan   = require("ui/widget/horizontalspan")
-local Images           = require("modules/data/images")
+local Images           = require("readrss/data/images")
 local ImageViewer      = require("ui/widget/imageviewer")
 local InputContainer   = require("ui/widget/container/inputcontainer")
 local LineWidget       = require("ui/widget/linewidget")
 local ButtonDialog     = require("ui/widget/buttondialog")
 local Font             = require("ui/font")
-local Icons            = require("modules/ui/icons")
+local Icons            = require("readrss/ui/icons")
 local Notification     = require("ui/widget/notification")
 local QRMessage        = require("ui/widget/qrmessage")
 local ScrollHtmlWidget = require("ui/widget/scrollhtmlwidget")
 local Size             = require("ui/size")
 local TitleBar         = require("ui/widget/titlebar")
 local TextWidget       = require("ui/widget/textwidget")
-local Content          = require("modules/data/content")
+local Content          = require("readrss/data/content")
 local Translator       = require("ui/translator")
 local UIManager        = require("ui/uimanager")
 local VerticalGroup    = require("ui/widget/verticalgroup")
-local _                = require("modules/ui/zh")
+local _                = require("readrss/ui/zh")
 
 local Screen    = Device.screen
 local IMAGE_DIR = Images.IMAGE_DIR
@@ -56,7 +56,7 @@ end
 -- Extract a human-readable date from a raw RSS pubDate or Atom ISO-8601 string.
 local function formatDate(raw)
     if not raw or raw == "" then return nil end
-    local timestamp = require("modules/data/date").parse(raw)
+    local timestamp = require("readrss/data/date").parse(raw)
     return timestamp and os.date("%Y-%m-%d",timestamp) or raw
 end
 
@@ -131,9 +131,9 @@ figure               { text-align: center; margin: 0.5em 0; }
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
-local Cache = require("modules/data/cache")
-local Worker = require("modules/data/worker")
-local Parser = require("modules/data/parser")
+local Cache = require("readrss/data/cache")
+local Worker = require("readrss/data/worker")
+local Parser = require("readrss/data/parser")
 local ArticleReader = InputContainer:extend{
     article       = nil,   -- populated by caller
     articles      = nil,   -- optional: full list for prev/next navigation
@@ -410,7 +410,7 @@ function ArticleReader:_buildHtml()
 end
 
 function ArticleReader:_openReaderSettings()
-    local ReaderSettingsUI = require("modules/ui/reader_settings")
+    local ReaderSettingsUI = require("readrss/ui/reader_settings")
     UIManager:show(ReaderSettingsUI:new{
         on_change = function(prefs)
             self:_applyPrefs(prefs)
@@ -419,7 +419,7 @@ function ArticleReader:_openReaderSettings()
 end
 
 function ArticleReader:onTapTitle()
-    local ArticleMenu = require("modules/ui/article_menu")
+    local ArticleMenu = require("readrss/ui/article_menu")
     ArticleMenu.show(self.article, self.all_articles or self.articles, function()
         -- If the article was deleted, close the reader
         local found = false
@@ -593,7 +593,7 @@ function ArticleReader:_loadAssets(force)
     local input={}
     for k,v in pairs(article) do input[k]=v end
     Worker:submit(self,3,45,function()
-        if settings.custom_dns then pcall(function() require("modules/lib/dns").install() end) end
+        if settings.custom_dns then pcall(function() require("readrss/lib/dns").install() end) end
         local a=Parser.enrichArticle(input,settings,force)
         if settings.article_images_enabled then
             if a.image_url then

@@ -5,14 +5,14 @@ local logger     = require("logger")
 local util       = require("util")
 
 local Parser = {}
-local Content = require("modules/data/content")
+local Content = require("readrss/data/content")
 
 -- ── _fetchRaw ─────────────────────────────────────────────────────────────────
 -- Synchronous HTTP or HTTPS GET. Returns (body_string, nil) on success or
 -- (nil, error_string) on failure.  Must be called from within a
 -- NetworkMgr:runWhenOnline() closure.
 
-local Network = require("modules/data/network")
+local Network = require("readrss/data/network")
 local function _fetchRaw(url)
     return Network.get(url)
 end
@@ -299,8 +299,8 @@ end
 -- Convert a raw RSS 2.0 or Atom XML string into a normalised result table.
 -- Returns (result_table, nil) on success, (nil, error_string) on failure.
 function Parser.parse(raw_xml)
-    local xmlParser     = require("modules/lib/xml").xmlParser
-    local treeHandler   = require("modules/lib/handler").simpleTreeHandler
+    local xmlParser     = require("readrss/lib/xml").xmlParser
+    local treeHandler   = require("readrss/lib/handler").simpleTreeHandler
 
     -- Strip the UTF-8 BOM that some feeds prepend (xml.lua doesn't handle it)
     raw_xml = raw_xml:gsub("^\xef\xbb\xbf", "", 1)

@@ -8,8 +8,8 @@
 
 local Blitbuffer      = require("ffi/blitbuffer")
 local CenterContainer = require("ui/widget/container/centercontainer")
-local Config          = require("modules/data/config")
-local Icons           = require("modules/ui/icons")
+local Config          = require("readrss/data/config")
+local Icons           = require("readrss/ui/icons")
 local Device          = require("device")
 local FrameContainer  = require("ui/widget/container/framecontainer")
 local Geom            = require("ui/geometry")
@@ -17,13 +17,13 @@ local InputContainer  = require("ui/widget/container/inputcontainer")
 local InputDialog     = require("ui/widget/inputdialog")
 local Size            = require("ui/size")
 local SpinWidget      = require("ui/widget/spinwidget")
-local SR              = require("modules/ui/settings_row")
+local SR              = require("readrss/ui/settings_row")
 local TextWidget      = require("ui/widget/textwidget")
 local TitleBar        = require("ui/widget/titlebar")
 local UIManager       = require("ui/uimanager")
 local VerticalGroup   = require("ui/widget/verticalgroup")
 local T               = require("ffi/util").template
-local _               = require("modules/ui/zh")
+local _               = require("readrss/ui/zh")
 
 local Screen = Device.screen
 

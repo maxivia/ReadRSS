@@ -9,8 +9,8 @@
 local Blitbuffer          = require("ffi/blitbuffer")
 local Button              = require("ui/widget/button")
 local CenterContainer     = require("ui/widget/container/centercontainer")
-local Config              = require("modules/data/config")
-local Icons               = require("modules/ui/icons")
+local Config              = require("readrss/data/config")
+local Icons               = require("readrss/ui/icons")
 local Device              = require("device")
 local Font                = require("ui/font")
 local FrameContainer      = require("ui/widget/container/framecontainer")
@@ -28,7 +28,7 @@ local TitleBar            = require("ui/widget/titlebar")
 local UIManager           = require("ui/uimanager")
 local VerticalGroup       = require("ui/widget/verticalgroup")
 local VerticalSpan        = require("ui/widget/verticalspan")
-local _                   = require("modules/ui/zh")
+local _                   = require("readrss/ui/zh")
 
 local Screen = Device.screen
 

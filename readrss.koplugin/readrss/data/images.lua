@@ -61,7 +61,7 @@ local function downloadImage(url)
     url=decodeUrl(url)
     local cached=getCachedImage(url)
     if cached then return cached end
-    local bytes = require("modules/data/network").get(url,{
+    local bytes = require("readrss/data/network").get(url,{
         block=4,total=8,limit=6*1024*1024,accept="image/*, */*;q=0.1",
     })
     if not bytes then return nil end

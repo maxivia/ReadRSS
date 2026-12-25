@@ -9,7 +9,7 @@
 --   Cache.cleanOrphanedImages(articles) deletes cached images not in article list
 
 local DataStorage = require("datastorage")
-local Images      = require("modules/data/images")
+local Images      = require("readrss/data/images")
 local lfs         = require("libs/libkoreader-lfs")
 local LuaSettings = require("luasettings")
 local logger      = require("logger")

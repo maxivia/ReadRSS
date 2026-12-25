@@ -1,9 +1,9 @@
 -- RSSHub official route registry (metadata only; never execute remote code).
 local Catalog={}
 local DataStorage=require("datastorage")
-local Network=require("modules/data/network")
-local Worker=require("modules/data/worker")
-local Config=require("modules/data/config")
+local Network=require("readrss/data/network")
+local Worker=require("readrss/data/worker")
+local Config=require("readrss/data/config")
 local JSON=require("rapidjson")
 local logger=require("logger")
 local SOURCE="https://docs.rsshub.app/routes.json"

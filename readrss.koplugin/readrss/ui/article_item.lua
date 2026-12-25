@@ -38,7 +38,7 @@ local _cover_scale_cache = {}
 -- Extract a short human-readable date from RSS pubDate or Atom ISO-8601.
 local function formatDate(raw)
     if not raw or raw == "" then return nil end
-    local timestamp = require("modules/data/date").parse(raw)
+    local timestamp = require("readrss/data/date").parse(raw)
     return timestamp and os.date("%Y-%m-%d",timestamp) or raw
 end
 
@@ -80,7 +80,7 @@ function ArticleItem:init()
 
     -- ── Dynamic font faces based on card_font_size setting ──────────────────
     local s = self.art_settings
-        or require("modules/data/config").getArticleSettings()
+        or require("readrss/data/config").getArticleSettings()
     local sz = s.card_font_size
     local title_face   = self.article.read
         and Font:getFace("smallinfofont", sz + 1)

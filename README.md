@@ -9,10 +9,20 @@
 - SimpleUI 原有快捷动作兼容。
 
 ## 安装
-将 release ZIP 内的 `quickrss.koplugin` 文件夹置于 KOReader 的 `plugins/`，
-重启后在搜索菜单打开 ReadRSS。升级前退出 KOReader 并备份旧插件。
-内部插件 ID 与数据目录保留 `quickrss` 以兼容现有用户的 OPML、收藏、缓存及快捷动作。
-请勿把本项目与原 QuickRSS 的更新源混用。
+从 v1.0.1 起，插件 ID 为 `readrss`，安装包根目录为 `readrss.koplugin`。
+首次从 QuickRSS / ReadRSS v1.0.0 迁移：退出 KOReader，备份并将旧
+`plugins/quickrss.koplugin` 移到 plugins 外（也可先在插件管理中禁用旧插件并重启）。
+保留 `koreader/quickrss/` 数据目录，包含订阅、收藏、缓存、设置和图片。
+安装 release 中的 `readrss.koplugin` 后重启，原 SimpleUI 快捷操作 ID 不变。
+不要同时启用旧 QuickRSS 与 ReadRSS；ReadRSS 会检测并提示禁用旧插件。
+此后使用 Storefront 或本仓库 Release 更新 ReadRSS，不要更新原版 QuickRSS。
+
+## English
+ReadRSS is an independent MIT-licensed fork of QuickRSS, optimized for KOReader and e-ink devices.
+Install the `readrss.koplugin` folder from the release ZIP into KOReader's plugins directory.
+When migrating from QuickRSS or ReadRSS 1.0.0, disable or move the old `quickrss.koplugin`
+outside the plugin directory first. Keep the existing `quickrss/` data directory.
+The legacy dispatcher actions (SimpleUI shortcuts) are retained. Do not run both plugins together.
 
 ## 数据来源
 [RSSHub 官方路由目录](https://docs.rsshub.app/routes.json)，由
@@ -25,4 +35,4 @@ ReadRSS 独立增强版并非原作者的官方发行版。RSSHub 路由元数�
 保留其原始来源和许可声明；不包含上游 RSSHub 服务端实现。
 
 上游 RSSHub 项目使用 GNU AGPLv3；目录快照的来源与上游许可文本随包包含于
-`quickrss.koplugin/modules/data/RSSHub-LICENSE.txt`。
+`readrss.koplugin/readrss/data/RSSHub-LICENSE.txt`。
