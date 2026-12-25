@@ -30,6 +30,7 @@ local T               = require("ffi/util").template
 local TextBoxWidget   = require("ui/widget/textboxwidget")
 local TextWidget      = require("ui/widget/textwidget")
 local MenuLabels      = require("readrss/ui/menu_labels")
+local PullRefresh     = require("readrss/ui/pull_refresh")
 local TitleBar        = require("ui/widget/titlebar")
 local UIManager       = require("ui/uimanager")
 local VerticalGroup   = require("ui/widget/verticalgroup")
@@ -110,13 +111,19 @@ function QuickRSSUI:init()
         PrevPage = { { "RPgBack" }, { "LPgBack" }, doc = "prev page" },
     }
 
-    -- Swipe left/right to flip pages; swipe down inside the list to refresh.
-    self.ges_events.Swipe = {
-        GestureRange:new{
-            ges   = "swipe",
-            range = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() },
-        },
-    }
+    -- Gesture lifecycle: slow pan gives live title feedback; release or
+    -- fast swipe commits it. Register the full screen so a drag can end
+    -- outside the list, but the helper verifies its original starting point.
+    local function range(ges)
+        return GestureRange:new{
+            ges=ges,range=Geom:new{x=0,y=0,w=screen_w,h=screen_h},
+        }
+    end
+    self.ges_events.Swipe={range("swipe")}
+    self.ges_events.PullPan={range("pan")}
+    self.ges_events.PullRelease={range("pan_release")}
+    self.ges_events.PullReset={range("touch"),range("multiswipe"),range("two_finger_pan"),range("two_finger_pan_release"),range("pinch"),range("spread"),range("two_finger_swipe")}
+    self._pull_threshold=Screen:scaleBySize(64)
 
     -- ── Title bar ─────────────────────────────────────────────────────────────
     self.title_bar = TitleBar:new{
@@ -233,14 +240,75 @@ function QuickRSSUI:init()
 end
 
 function QuickRSSUI:_title()
-    local title = Icons.FEEDS .. (self.filter_today and " 今日新闻" or " ReadRSS")
     local st=self._refresh
-    if st then title=title.." · "..st.done.."/"..st.total end
-    return title
+    if st then
+        return Icons.FEEDS.." 更新 "..st.done.."/"..st.total.." · "..(st.source or "全部")
+    end
+    local prompt=PullRefresh.title(self._pull_stage,self.filter_feed)
+    if prompt then return prompt end
+    return Icons.FEEDS .. (self.filter_today and " 今日新闻" or " ReadRSS")
 end
 
 function QuickRSSUI:_updateTitle()
-    if self.title_bar and self.title_bar.setTitle then self.title_bar:setTitle(self:_title()) end
+    if self.title_bar and self.title_bar.setTitle then
+        local title=self:_title()
+        -- TitleBar handles a small partial refresh. Never repaint for each
+        -- pan event, only when the message changes (or progress changes).
+        if title~=self._last_title then
+            self._last_title=title
+            self.title_bar:setTitle(title)
+        end
+    end
+end
+
+function QuickRSSUI:_setPull(stage)
+    if self._pull_stage~=stage then
+        self._pull_stage=stage
+        self:_updateTitle()
+    end
+end
+
+function QuickRSSUI:_clearPull(silent)
+    self._pull_origin=nil
+    if silent then self._pull_stage=nil else self:_setPull(nil) end
+end
+
+function QuickRSSUI:onPullReset()
+    self:_clearPull()
+    return false -- don't consume taps, system or multi-finger gestures
+end
+
+function QuickRSSUI:onPullPan(_,ges)
+    if self._closed or self._reading or self._refresh then
+        self:_clearPull()
+        return false
+    end
+    local origin=PullRefresh.origin(ges)
+    if not PullRefresh.inList(origin,self.list_top,self.list_h) then
+        self:_clearPull()
+        return false
+    end
+    self._pull_origin=origin
+    local stage=PullRefresh.stage(origin,ges.pos,self._pull_threshold or 64)
+    self:_setPull(stage)
+    return stage~=nil
+end
+
+function QuickRSSUI:_finishPull(armed)
+    self:_clearPull(true)
+    if armed then self:_refreshCurrent() end
+    -- Restore normal title if canceled or the requested source no longer
+    -- exists. When refreshing, the progress title already takes precedence.
+    self:_updateTitle()
+    return armed==true
+end
+
+function QuickRSSUI:onPullRelease(_,ges)
+    if self._closed or self._reading then self:_clearPull();return false end
+    local origin=self._pull_origin
+    if not origin then return false end
+    local armed=PullRefresh.stage(origin,ges.pos,self._pull_threshold or 64)=="armed"
+    return self:_finishPull(armed)
 end
 
 function QuickRSSUI:_switchView(today)
@@ -320,6 +388,7 @@ function QuickRSSUI:_fetch(retry_only, source)
         return
     end
     local state={done=0, failed=0, total=#feeds, dirty=0, errors={},failed_feeds={},limited_hosts={},source=source}
+    self:_clearPull(true)
     self._refresh=state
     self:_updateTitle()
     self._thumb_failed={}
@@ -698,7 +767,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.3-test.10\n"
+        text = "ReadRSS v1.0.3-test.11\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"
@@ -985,19 +1054,18 @@ function QuickRSSUI:prevPage()
 end
 
 function QuickRSSUI:onSwipe(_, ges_ev)
+    if ges_ev.direction == "south" then
+        if self._closed or self._reading then self:_clearPull();return false end
+        local armed=PullRefresh.swipeArmed(ges_ev,self.list_top,self.list_h,
+            self._pull_threshold or 64,self._pull_stage)
+        return self:_finishPull(armed)
+    end
+    self:_clearPull()
     if ges_ev.direction == "west" then
         self:nextPage()
         return true
     elseif ges_ev.direction == "east" then
         self:prevPage()
-        return true
-    elseif ges_ev.direction == "south" then
-        -- Only the list body initiates refresh, never a swipe from the top
-        -- system/title area or the footer. Works even on an empty list.
-        local y=ges_ev.pos and ges_ev.pos.y
-        if type(y)~="number" or not self.list_top or not self.list_h
-            or y<self.list_top or y>=self.list_top+self.list_h then return false end
-        self:_refreshCurrent()
         return true
     elseif ges_ev.direction == "northeast"
         or ges_ev.direction == "northwest"
