@@ -34,13 +34,13 @@ end
 -- Input is newest-first. Only respect the existing user-selected retention
 -- settings; saved articles are never dropped. Old entries from failed sources
 -- survive network errors until normal retention expires.
-function Merge.prune(list, limit, age, now)
+function Merge.prune(list, limit, age, now, source_filter)
     local counts={}
     local write=1
     for _, a in ipairs(list) do
         local source=a.source or ""
         local n=counts[source] or 0
-        if a.saved or ((not age or age<=0 or (a.fetched_at or now)>=now-age*86400)
+        if (source_filter and source~=source_filter) or a.saved or ((not age or age<=0 or (a.fetched_at or now)>=now-age*86400)
             and (not limit or n<limit)) then
             if not a.saved then counts[source]=n+1 end
             list[write]=a

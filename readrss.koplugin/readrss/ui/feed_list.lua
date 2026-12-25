@@ -61,11 +61,6 @@ function FeedListUI:init()
     local popup_h = math.floor(screen_h * 0.72)
     self.popup_w  = popup_w
 
-    -- inner_w is the content width used for feed rows and separators.
-    -- It is PAD narrower than popup_w so there is a clear white gap between
-    -- the rightmost content (× button) and the popup border.
-    self.inner_w = popup_w - PAD
-
     -- ── Title bar ─────────────────────────────────────────────────────────────
     -- TitleBar stays popup_w wide so its bottom line reaches both borders.
     local title_bar = TitleBar:new{
@@ -103,10 +98,18 @@ function FeedListUI:init()
         show_parent = self,
         self.feed_list,
     }
+    -- KOReader reserves three scrollbar widths when vertical scrolling is
+    -- needed. Size the rows to that actual viewport, otherwise the vertical
+    -- bar itself causes an unwanted horizontal scrollbar and sideways pan.
+    local scroll = self.scroll_container
+    local gutter = type(scroll.getScrollbarWidth) == "function"
+        and scroll:getScrollbarWidth()
+        or 3 * (scroll.scroll_bar_width or Screen:scaleBySize(6))
+    self.inner_w = math.max(1, popup_w - gutter - PAD)
 
     -- ── Popup frame ───────────────────────────────────────────────────────────
-    -- No padding on the frame itself; the right gap comes from inner_w being
-    -- narrower than popup_w, and the bottom gap from the VerticalSpan.
+    -- No padding on the frame itself; the row width reserves the vertical
+    -- scrollbar and a right gap, and the VerticalSpan supplies the bottom gap.
     local popup = FrameContainer:new{
         width     = popup_w,
         height    = popup_h,
@@ -135,6 +138,8 @@ end
 
 -- Rebuild the feed list and request a repaint.
 function FeedListUI:_populateFeeds()
+    local scroll = self.scroll_container
+    local old = scroll.getScrolledOffset and scroll:getScrolledOffset()
     self.feed_list:clear()
     self.feed_list:resetLayout()
 
@@ -143,9 +148,11 @@ function FeedListUI:_populateFeeds()
     if #feeds == 0 then
         table.insert(self.feed_list, CenterContainer:new{
             dimen = Geom:new{ w = self.inner_w, h = self.scroll_h },
-            TextWidget:new{
+            TextBoxWidget:new{
                 text = _("No feeds yet.\nTap + Add Feed to get started."),
                 face = Font:getFace("cfont", 15),
+                width = math.max(1,self.inner_w - 2*PAD),
+                alignment = "center",
             },
         })
     else
@@ -161,14 +168,26 @@ function FeedListUI:_populateFeeds()
         end
     end
 
+    -- Recompute scroll bounds after adding/removing feeds and preserve the
+    -- vertical position within the new range. Never retain an x offset.
+    if scroll.reset then
+        scroll:reset()
+        -- Older KOReader reset() retains its old scrollbar widgets.
+        scroll._h_scroll_bar, scroll._v_scroll_bar = nil, nil
+        scroll._crop_dx = 0
+        if old and scroll.setScrolledOffset then
+            local max_y = math.max(0, self.feed_list:getSize().h - self.scroll_h)
+            scroll:setScrolledOffset(Geom:new{ x = 0, y = math.min(max_y, math.max(0, old.y or 0)) })
+        end
+    end
     UIManager:setDirty(self, function()
         return "ui", self.dimen
     end)
 end
 
 -- Build one row: name+url text on the left, delete button on the right.
--- Uses inner_w (= popup_w - PAD) so the rightmost content sits PAD pixels
--- away from the popup border, keeping it clearly inside the frame.
+-- Uses inner_w so the delete button and labels fit inside the vertical-only
+-- scroll viewport, with no horizontal overflow.
 function FeedListUI:_makeFeedRow(feed, index)
     local row_w  = self.inner_w
     local text_w = row_w - DEL_W - PAD * 3
@@ -195,6 +214,7 @@ function FeedListUI:_makeFeedRow(feed, index)
                 width         = text_w,
                 height        = Screen:scaleBySize(24),
                 height_adjust = true,
+                height_overflow_show_ellipsis = true,
                 alignment     = "left",
             },
             VerticalSpan:new{ width = math.floor(PAD / 2) },
@@ -204,6 +224,7 @@ function FeedListUI:_makeFeedRow(feed, index)
                 width         = text_w,
                 height        = Screen:scaleBySize(20),
                 height_adjust = true,
+                height_overflow_show_ellipsis = true,
                 alignment     = "left",
             },
         },

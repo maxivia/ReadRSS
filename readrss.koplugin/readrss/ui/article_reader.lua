@@ -33,6 +33,11 @@ local ScrollHtmlWidget = require("ui/widget/scrollhtmlwidget")
 local Size             = require("ui/size")
 local TitleBar         = require("ui/widget/titlebar")
 local TextWidget       = require("ui/widget/textwidget")
+local TextMeasure      = require("readrss/ui/text_measure")
+local Pagination       = require("readrss/ui/pagination")
+local Typeset          = require("readrss/ui/typeset")
+local TableLayout      = require("readrss/ui/table_layout")
+local ImageStatus      = require("readrss/ui/image_status")
 local Content          = require("readrss/data/content")
 local Translator       = require("ui/translator")
 local UIManager        = require("ui/uimanager")
@@ -106,6 +111,7 @@ local function makeCSS(prefs)
         font_family = '"UserFont", serif'
     end
     local scaled_size = Screen:scaleBySize(prefs.font_size)
+    local title_size = Screen:scaleBySize(prefs.title_font_size or 26)
     return font_face_rule .. string.format([[
 @page { margin: 0; }
 body {
@@ -117,6 +123,14 @@ body {
 }
 .content             { margin: 0 1em 0 1.5em; padding-top: 0.5em; }
 p                    { margin: 0.6em 0; }
+.rr-cjk-gap          { font-size: 0.1pt; }
+.rr-fixed-gap        { white-space: pre; }
+.rr-table, .rr-table-row, .rr-table-field, .rr-table-caption { text-align: left; }
+.rr-table            { margin: 0.8em 0; }
+.rr-table-row        { border-bottom: 1px solid #999999; margin: 0.4em 0; padding: 0.35em 0; }
+.rr-table-field      { margin: 0.16em 0; }
+.rr-table-caption, .rr-table-heading { font-weight: bold; }
+h1.article-title     { font-size: %.1fpt; line-height: 1.25; }
 h1, h2, h3, h4, h5  { font-weight: bold; margin: 0.8em 0 0.3em; }
 img                  { min-width: 40%% !important; max-width: 100%% !important; height: auto !important; display: block !important; margin: 0.5em auto !important; }
 ol, ul               { margin: 0.5em 0; padding: 0 1.7em; }
@@ -127,7 +141,7 @@ a                    { text-decoration: underline; }
 .meta                { font-size: 0.85em; margin: 0 0 0.8em; }
 hr                   { border: none; border-top: 1px solid #999999; margin: 0.8em 0 1em; }
 figure               { text-align: center; margin: 0.5em 0; }
-]], font_family, scaled_size, prefs.line_spacing / 10)
+]], font_family, scaled_size, prefs.line_spacing / 10, title_size)
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -143,8 +157,14 @@ local ArticleReader = InputContainer:extend{
     on_close      = nil,   -- callback when user exits the reader (not on navigate)
 }
 
+local function stage(label)
+    Diagnostic.stage("reader: "..label.."; "..Memory.describe())
+end
+
 function ArticleReader:init()
+    stage("constructor begin")
     if Cache.hydrate then self._body_unavailable=not Cache.hydrate(self.article) and self.article._body_ref~=nil end
+    stage("body hydrated: html="..#(self.article.content or "").." text="..#(self.article.full_text or "").." unavailable="..tostring(self._body_unavailable))
     local screen_w = Screen:getWidth()
     local screen_h = Screen:getHeight()
 
@@ -173,6 +193,7 @@ function ArticleReader:init()
     }
 
     self.prefs = Config.getReaderSettings()
+    stage("reader preferences loaded; custom font="..tostring(self.prefs.font_file~="" and self.prefs.font_file~=nil))
 
     local title_bar = TitleBar:new{
         width                  = screen_w,
@@ -185,6 +206,7 @@ function ArticleReader:init()
         show_parent            = self,
     }
     local title_h = title_bar:getSize().h
+    stage("header ready")
 
     -- Keep the blank title-bar center tappable to show article actions.
     -- The complete title appears only in the article body.
@@ -215,7 +237,7 @@ function ArticleReader:init()
     local function fitTitle(title, left, width)
         title=(title or ""):gsub("%s+"," ")
         local prefix,suffix=left and "◀  " or "", left and "" or "  ▶"
-        local measure=TextWidget.getTextWidth
+        local measure=function(text,face,bold) return TextMeasure.width(TextWidget,text,face,bold) end
         local margin=pad*2+Size.border.button*2+Screen:scaleBySize(4)
         if measure(prefix..title..suffix,face,false)<=width-margin then return prefix..title..suffix end
         local chars,pos={},1
@@ -251,8 +273,12 @@ function ArticleReader:init()
             navButton(next_art,false,screen_w-half_w,self.article_index+1)},
     }
     footer_h=nav_footer_widget:getSize().h
+    stage("footer ready")
 
+    stage("HTML generation begin")
+    self._image_state="pending"
     self:_buildHtml()
+    stage("HTML generated: bytes="..#self.html)
     self.scroll_w = screen_w
     self.scroll_h = screen_h - title_h - footer_h
 
@@ -261,6 +287,7 @@ function ArticleReader:init()
     -- replace the scroll widget regardless of what precedes it.
     self.layout_group = VerticalGroup:new{ align = "left", title_bar }
     self.scroll_idx = #self.layout_group + 1
+    stage("native HTML widget begin")
     table.insert(self.layout_group, ScrollHtmlWidget:new{
         html_body               = self.html,
         css                     = makeCSS(self.prefs),
@@ -273,6 +300,7 @@ function ArticleReader:init()
             self:_onLinkTapped(link)
         end,
     })
+    stage("native HTML widget ready")
     if nav_footer_widget then
         table.insert(self.layout_group, nav_footer_widget)
     end
@@ -286,12 +314,16 @@ function ArticleReader:init()
         background = Blitbuffer.COLOR_WHITE,
         self.layout_group,
     }
+    stage("constructor ready")
 end
 
 function ArticleReader:_buildHtml()
     local article_images_enabled = Config.getArticleSettings().article_images_enabled
     local content_parts = {}
     local remaining_pixels=Memory.articlePixelBudget()
+    self._unloaded_images=0
+    self._remote_image_links={}
+    local banner_name
     local function admit(name)
         local w,h=Images.safeFile(IMAGE_DIR.."/"..name)
         if w and h and w*h<=remaining_pixels then remaining_pixels=remaining_pixels-w*h;return true end
@@ -302,6 +334,7 @@ function ArticleReader:_buildHtml()
     if article_images_enabled and self.article.image_url then
         local fname = Images.getCachedImage(self.article.image_url)
         if fname and admit(fname) then
+            banner_name=fname
             table.insert(content_parts,
                 '<a class="img-link" href="readrss-img:' .. fname .. '">'
                 .. '<img src="' .. fname .. '" style="width:100%">'
@@ -311,7 +344,7 @@ function ArticleReader:_buildHtml()
 
     -- Title as H1
     table.insert(content_parts,
-        '<h1>' .. escapeHtml(self.article.title) .. '</h1>')
+        '<h1 class="article-title">' .. escapeHtml(self.article.title) .. '</h1>')
 
     -- Meta line: "Source · Date · reading time" (omit empty parts)
     local meta_parts = {}
@@ -369,7 +402,7 @@ function ArticleReader:_buildHtml()
         -- Derives a URL stem by stripping the CDN dimension suffix ("-NNNxNNN") and
         -- file extension so variants like "squeak3-640x427.jpg" and
         -- "squeak3-1152x648.jpg" are both caught by the same prefix.
-        if self.article.image_url and Images.getCachedImage(self.article.image_url) then
+        if self.article.image_url and banner_name then
             local base = self.article.image_url:match("^([^?#]+)") or self.article.image_url
             -- Try stripping "-NNNxNNN.ext" (e.g. Ars Technica CDN) first;
             -- fall back to just stripping ".ext" (e.g. Hackaday "?w=800" style).
@@ -382,6 +415,10 @@ function ArticleReader:_buildHtml()
         -- Strip explicit width/height/style attrs so CSS max-width takes effect,
         -- then download remote images and rewrite src to local filenames.
         body = Images.localizeImages(Images.constrainImages(body), true)
+        -- Remove the already-rendered banner before charging its duplicate
+        -- to the inline pixel budget (otherwise a deferred placeholder could
+        -- also survive the old after-admission duplicate check).
+        if banner_name then body=stripImgByBase(body,banner_name,1) end
         -- Only cache-local image filenames reach the rendering engine.
         body=body:gsub("<[Ii][Mm][Gg]%s[^>]*>",function(tag)
             local src=tag:match('%s[Ss][Rr][Cc]%s*=%s*"([^"]+)"')
@@ -389,24 +426,17 @@ function ArticleReader:_buildHtml()
             if src and src:match("^%x+%.%a+$") then
                 if admit(src) then return tag end
                 if Images.safeFile(IMAGE_DIR.."/"..src) then
-                    return '<p><a href="readrss-img:'..src..'">查看图片（为节省内存暂不内嵌）</a></p>'
+                    return '<p><a href="readrss-img:'..src..'">'..ImageStatus.label("cached")..'</a></p>'
                 end
                 return '<p>图片过大或格式不支持，已暂缓显示。</p>' 
             end
             if src and src:match("^https?://") then
-                return '<p><a href="'..escapeHtml(src)..'">查看原图（未内嵌）</a></p>'
+                self._unloaded_images=self._unloaded_images+1
+                self._remote_image_links[self._unloaded_images]=src
+                return '<p><a href="readrss-load-img:'..self._unloaded_images..'">'..ImageStatus.label(self._image_state)..'</a></p>'
             end
             return ""
         end)
-
-        -- Pass 2 (post-localization): strip by the local filename (safety net for
-        -- any variant that survived Pass 1 after URL rewriting).
-        if self.article.image_url then
-            local fname = Images.getCachedImage(self.article.image_url)
-            if fname then
-                body = stripImgByBase(body, fname, 1)
-            end
-        end
 
         -- Wrap <img> tags in tappable links for full-screen preview.
         body = body:gsub('(<img[^>]*src%s*=%s*")([^"]+)("[^>]*/?>)',
@@ -422,6 +452,8 @@ function ArticleReader:_buildHtml()
     end
 
     body=Content.cleanHtml(body)
+    body=Typeset.justify(body)
+    body=TableLayout.reflow(body)
     self.html = '<div class="content">\n'
         .. table.concat(content_parts, "\n") .. "\n"
         .. body
@@ -455,14 +487,16 @@ function ArticleReader:onTapTitle()
 end
 
 function ArticleReader:_applyPrefs(prefs)
+    stage("reflow begin")
     self.prefs = prefs
     local old=self.layout_group[self.scroll_idx]
-    local ratio=old and old.getCurrentRatio and old:getCurrentRatio() or 0
+    local ratio=Pagination.ratio(old)
     -- Release the previous MuPDF document/BlitBuffers before allocating a
     -- replacement. Do not have two complete HTML readers alive at once.
     if old and old.free then old:free() end
     self.layout_group[self.scroll_idx]=nil
     Memory.collect()
+    stage("old HTML widget released")
     local function create(html)
         return ScrollHtmlWidget:new{
         html_body               = html,
@@ -483,6 +517,7 @@ function ArticleReader:_applyPrefs(prefs)
         Memory.collect()
         replacement=create(self.html:gsub("<[Ii][Mm][Gg][^>]*>",""))
     end
+    stage("reflow native widget ready")
     self.layout_group[self.scroll_idx]=replacement
     self.layout_group:resetLayout()
     local current=self.layout_group[self.scroll_idx]
@@ -492,6 +527,17 @@ end
 
 function ArticleReader:_onLinkTapped(link)
     if not link or not link.uri then return end
+    local remote_id=link.uri:match("^readrss%-load%-img:(%d+)$")
+    if remote_id and self._remote_image_links and self._remote_image_links[tonumber(remote_id)] then
+        local settings=Config.getArticleSettings()
+        if not settings.article_images_enabled then return end
+        if self._image_state=="loading" or self._image_state=="pending" then
+            UIManager:show(Notification:new{text="加载图片中…"})
+        else
+            self:_loadAssets(false,true)
+        end
+        return
+    end
 
     local img_file = link.uri:match("^readrss%-img:(.+)$")
     if img_file and img_file:match("^%x+%.%a+$") then
@@ -615,28 +661,55 @@ end
 
 -- Trigger a full e-ink flash on first display to clear ghosting.
 function ArticleReader:onShow()
+    stage("onShow begin")
     UIManager:setDirty(self,function() return "full",self.dimen end)
     if self._load_started then return end
     self._load_started=true
     self:_loadAssets(false)
+    stage("onShow complete")
 end
 
-function ArticleReader:_loadAssets(force)
+function ArticleReader:_updateImageState(state,force_reflow)
+    local prior=self._image_state
+    self._image_state=state
+    if force_reflow or (self._unloaded_images or 0)>0 and ImageStatus.label(prior)~=ImageStatus.label(state) then
+        if self.layout_group and not self._reader_closed then
+            stage("asset reflow begin")
+            self:_buildHtml()
+            self:_applyPrefs(self.prefs)
+            stage("asset reflow complete")
+        end
+    end
+end
+
+function ArticleReader:_loadAssets(force,images_only)
     if self._body_unavailable then
-        if force then UIManager:show(Notification:new{text="请退出并在内存充足时重新打开，避免覆盖未读取的原正文。"}) end
+        self._image_state="failed"
+        if force or images_only then UIManager:show(Notification:new{text="请退出并在内存充足时重新打开，避免覆盖未读取的原正文。"}) end
         return
     end
     local settings=Config.getArticleSettings()
+    if images_only then
+        -- Copy preferences so the image retry cannot alter saved settings
+        -- or unexpectedly trigger a full-text extraction.
+        local copy={}
+        for k,v in pairs(settings) do copy[k]=v end
+        settings=copy;settings.fulltext_enabled=false
+    end
+    stage("assets requested; images="..tostring(settings.article_images_enabled).." fulltext="..tostring(settings.fulltext_enabled))
     if not force and not settings.fulltext_enabled and not settings.article_images_enabled then return end
     local NetworkMgr=require("ui/network/manager")
     if not NetworkMgr:isConnected() then
-        if force then UIManager:show(Notification:new{text="请连接 Wi-Fi 后再获取全文"}) end
+        self:_updateImageState("offline")
+        if force or images_only then UIManager:show(Notification:new{text="请连接 Wi-Fi 后再加载"}) end
         return
     end
-    if force then Worker:cancel(self); UIManager:show(Notification:new{text="后台尝试获取全文…" }) end
+    if force then Worker:cancel(self); UIManager:show(Notification:new{text="后台尝试获取全文…"}) end
+    if settings.article_images_enabled then self:_updateImageState("loading") end
     local article=self.article
     local input={}
     for k,v in pairs(article) do input[k]=v end
+    stage("asset worker queued")
     Worker:submit(self,3,45,function()
         if settings.custom_dns then pcall(function() require("readrss/lib/dns").install() end) end
         local a=Parser.enrichArticle(input,settings,force)
@@ -650,8 +723,9 @@ function ArticleReader:_loadAssets(force)
         return a
     end,function(a)
         if self._reader_closed then return end
+        stage("asset worker returned; result="..tostring(a~=nil))
         if force then UIManager:show(Notification:new{text=a and a._qr_enriched and "已获取更完整的正文" or "未获取到更完整的正文，保留原内容"}) end
-        if not a then return end
+        if not a then self:_updateImageState("failed");return end
         local body_changed=a.content~=article.content or a.full_text~=article.full_text
         local changed=body_changed or a.image_path~=article.image_path
         if body_changed then article._body_dirty=true;self._body_unavailable=false end
@@ -659,21 +733,31 @@ function ArticleReader:_loadAssets(force)
             if a[field]~=nil then article[field]=a[field] end
         end
         Cache.saveArticles(self.all_articles or self.articles or {article})
-        if changed then self:_buildHtml();self:_applyPrefs(self.prefs) end
+        self:_updateImageState("finished",changed)
     end)
 end
 
 -- KOReader's Android key map translates volume up/down to LPgBack/LPgFwd.
--- Intercept the raw key event before ScrollHtmlWidget sees it, so it changes
--- articles rather than scrolling the same article.
+-- Scroll the current article first; switch articles only at a confirmed
+-- page boundary. Consume the event so the child cannot also turn a page.
+function ArticleReader:_turnPage(direction)
+    if self._reader_closed then return end
+    local scroll=self.layout_group and self.layout_group[self.scroll_idx]
+    local result,err=Pagination.turn(scroll,direction)
+    if result=="boundary" then
+        self:_navigateTo(self.article_index+direction,direction<0)
+    elseif err then
+        Diagnostic.stage("reader page turn error: "..tostring(err):sub(1,500))
+    end
+end
 function ArticleReader:handleEvent(event)
     if event and event.handler=="onKeyPress" and event.args then
         local key=event.args[1]
         if key and key.match then
             if key:match({"LPgBack"}) or key:match({"RPgBack"}) then
-                self:_navigateTo(self.article_index-1);return true
+                self:_turnPage(-1);return true
             elseif key:match({"LPgFwd"}) or key:match({"RPgFwd"}) then
-                self:_navigateTo(self.article_index+1);return true
+                self:_turnPage(1);return true
             end
         end
     end
@@ -697,7 +781,7 @@ function ArticleReader:onSwipe(_, ges_ev)
 end
 
 -- Close the current reader and open the article at new_idx in the list.
-function ArticleReader:_navigateTo(new_idx)
+function ArticleReader:_navigateTo(new_idx, start_at_end)
     if self._reader_closed or not self.articles
     or new_idx < 1 or new_idx > #self.articles then
         return
@@ -713,13 +797,19 @@ function ArticleReader:_navigateTo(new_idx)
     self.html=nil
     if Cache.releaseBody then Cache.releaseBody(self.article) end
     Memory.collect()
-    UIManager:show(ArticleReader:new{
+    local reader=ArticleReader:new{
         article       = target,
         articles      = self.articles,
         article_index = new_idx,
         on_close      = self.on_close,  -- pass through
         all_articles  = self.all_articles,
-    })
+    }
+    UIManager:show(reader)
+    if start_at_end then
+        local scroll=reader.layout_group and reader.layout_group[reader.scroll_idx]
+        local ok,err=Pagination.toEnd(scroll)
+        if not ok and err then Diagnostic.stage("reader previous end error: "..tostring(err):sub(1,500)) end
+    end
 end
 
 return ArticleReader

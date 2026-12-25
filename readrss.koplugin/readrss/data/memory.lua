@@ -42,10 +42,20 @@ function M.imagePixelLimit(available)
     if available and available<256*1024*1024 then return 2000000 end
     return 4000000
 end
-function M.articlePixelBudget(available)
+function M.articlePixelBudget(available,rss)
     available=available or M.available()
     if available and available<128*1024*1024 then return 1500000 end
     if available and available<256*1024*1024 then return 4000000 end
+    -- Only expand the total inline budget on known, comfortable memory.
+    -- Individual source images still have the same hard decoder limit.
+    -- 24 M pixels ~96 MB RGBA before native overhead; real memory varies.
+    if available and available>=512*1024*1024 then
+        rss=rss or M.rss()
+        if rss and rss<384*1024*1024 then
+            if available>=768*1024*1024 then return 24000000 end
+            return 18000000
+        end
+    end
     return 12000000
 end
 function M.describe()
