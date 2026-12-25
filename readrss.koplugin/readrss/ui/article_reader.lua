@@ -35,6 +35,7 @@ local TitleBar         = require("ui/widget/titlebar")
 local TextWidget       = require("ui/widget/textwidget")
 local TextMeasure      = require("readrss/ui/text_measure")
 local Pagination       = require("readrss/ui/pagination")
+local Typeset          = require("readrss/ui/typeset")
 local Content          = require("readrss/data/content")
 local Translator       = require("ui/translator")
 local UIManager        = require("ui/uimanager")
@@ -116,10 +117,12 @@ body {
     font-family: %s;
     font-size: %.1fpt;
     line-height: %.1f;
-    text-align: left;
+    text-align: justify;
 }
 .content             { margin: 0 1em 0 1.5em; padding-top: 0.5em; }
-p                    { margin: 0.6em 0; text-align: left; }
+p                    { margin: 0.6em 0; }
+.rr-cjk-gap          { font-size: 0.1pt; }
+.rr-fixed-gap        { white-space: pre; }
 h1.article-title     { font-size: %.1fpt; line-height: 1.25; }
 h1, h2, h3, h4, h5  { font-weight: bold; margin: 0.8em 0 0.3em; }
 img                  { min-width: 40%% !important; max-width: 100%% !important; height: auto !important; display: block !important; margin: 0.5em auto !important; }
@@ -440,6 +443,7 @@ function ArticleReader:_buildHtml()
     end
 
     body=Content.cleanHtml(body)
+    body=Typeset.justify(body)
     self.html = '<div class="content">\n'
         .. table.concat(content_parts, "\n") .. "\n"
         .. body

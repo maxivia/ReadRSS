@@ -1,0 +1,16 @@
+package.path="readrss.koplugin/?.lua;"..package.path
+local T=require("readrss/ui/typeset")
+local s='<p>您的 Mac 将无法保护您的数据，Apple 账号。&amp;</p><a href="https://example.org/?q=你好">链接中文</a><pre>原始 代码 Mac</pre><img src="图片.jpg" alt="图片>文字">'
+local out=T.justify(s)
+assert(out:find('rr-cjk-gap',1,true))
+assert(out:find('<span class="rr-fixed-gap"> </span>Mac<span class="rr-fixed-gap"> </span>',1,true))
+assert(out:find('<a href="https://example.org/?q=你好">链接中文</a>',1,true))
+assert(out:find('<pre>原始 代码 Mac</pre>',1,true))
+assert(out:find('<img src="图片.jpg" alt="图片>文字">',1,true))
+assert(out:find('&amp;',1,true))
+assert(T.justify('Plain English text and Mac')=='Plain English text and Mac')
+local long=string.rep('中文',10000)
+local formatted=T.justify(long)
+local _,n=formatted:gsub('class="rr%-cjk%-gap"','')
+assert(n==4096 and formatted:gsub('<span class="rr%-cjk%-gap"> </span>','')==long)
+print("PASS: CJK expansion, natural mixed-language gaps, protected markup/code/links/entities, bounded rendering overhead")
