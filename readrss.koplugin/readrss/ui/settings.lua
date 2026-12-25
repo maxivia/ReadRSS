@@ -83,9 +83,9 @@ function SettingsUI:init()
     end
 
     -- ── Two rows with a separator between them ────────────────────────────────
-    local row1 = makeRow("每源文章数量", self.items_val,
+    local row1 = makeRow(Icons.LIST .. "  每源文章数量", self.items_val,
                          function() self:_openItemsSpin() end)
-    local row2 = makeRow("缓存保留天数",     self.age_val,
+    local row2 = makeRow(Icons.CLOCK .. "  缓存保留天数",     self.age_val,
                          function() self:_openAgeSpin() end)
 
     -- ── Image toggles ────────────────────────────────────────────────────────
@@ -93,21 +93,21 @@ function SettingsUI:init()
         text = self.s.thumbnails_enabled and _("On") or _("Off"),
         face = VALUE_FACE,
     }
-    local row3 = makeRow("列表封面图片", self.thumb_val,
+    local row3 = makeRow(Icons.IMAGE .. "  列表封面图片", self.thumb_val,
                          function() self:_toggleThumbnails() end)
 
     self.art_img_val = TextWidget:new{
         text = self.s.article_images_enabled and _("On") or _("Off"),
         face = VALUE_FACE,
     }
-    local row4 = makeRow("正文图片（按需）", self.art_img_val,
+    local row4 = makeRow(Icons.IMAGE .. "  正文图片（按需）", self.art_img_val,
                          function() self:_toggleArticleImages() end)
 
     self.card_font_val = TextWidget:new{
         text = tostring(self.s.card_font_size),
         face = VALUE_FACE,
     }
-    local row5 = makeRow("卡片字号", self.card_font_val,
+    local row5 = makeRow(Icons.FONT .. "  卡片字号", self.card_font_val,
                          function() self:_openCardFontSpin() end)
 
     -- ── Full-text extraction ────────────────────────────────────────────────
@@ -115,7 +115,7 @@ function SettingsUI:init()
         text = self.s.fulltext_enabled and _("On") or _("Off"),
         face = VALUE_FACE,
     }
-    local row6 = makeRow("全文提取（按需）", self.ft_val,
+    local row6 = makeRow(Icons.BOOK .. "  全文提取（按需）", self.ft_val,
                          function() self:_toggleFulltext() end)
 
     self.ft_url_val = TextWidget:new{
@@ -123,7 +123,7 @@ function SettingsUI:init()
             and _("Default") or _("Custom"),
         face = VALUE_FACE,
     }
-    local row7 = makeRow("全文服务地址", self.ft_url_val,
+    local row7 = makeRow(Icons.LINK .. "  全文服务地址", self.ft_url_val,
                          function() self:_editFulltextUrl() end)
 
     -- ── Custom DNS ────────────────────────────────────────────────────────────
@@ -131,7 +131,7 @@ function SettingsUI:init()
         text = self.s.custom_dns and _("On") or _("Off"),
         face = VALUE_FACE,
     }
-    local row8 = makeRow("自定义 DNS", self.dns_val,
+    local row8 = makeRow(Icons.TRANSLATE .. "  自定义 DNS", self.dns_val,
                          function() self:_toggleCustomDns() end)
 
     self.rows_group = VerticalGroup:new{

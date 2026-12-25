@@ -118,7 +118,7 @@ function ReaderSettingsUI:init()
     end
 
     -- ── Four rows ────────────────────────────────────────────────────────────
-    local row_font = makeRow(_("Font"), self.font_val, function()
+    local row_font = makeRow(Icons.FONT .. "  " .. _("Font"), self.font_val, function()
         local fonts = scanFonts()
         local buttons = {}
         for _, font in ipairs(fonts) do
@@ -140,7 +140,7 @@ function ReaderSettingsUI:init()
         UIManager:show(font_dialog)
     end)
 
-    local row_size = makeRow("正文字号", self.size_val, function()
+    local row_size = makeRow(Icons.FONT .. "  正文字号", self.size_val, function()
         UIManager:show(SpinWidget:new{
             title_text      = "正文字号",
             value           = self.s.font_size,
@@ -162,7 +162,7 @@ function ReaderSettingsUI:init()
         })
     end)
 
-    local row_title_size = makeRow("标题字号", self.title_size_val, function()
+    local row_title_size = makeRow(Icons.NEWS .. "  标题字号", self.title_size_val, function()
         UIManager:show(SpinWidget:new{
             title_text      = "标题字号",
             value           = self.s.title_font_size,
@@ -184,7 +184,7 @@ function ReaderSettingsUI:init()
         })
     end)
 
-    local row_spacing = makeRow(_("Line spacing"), self.spacing_val, function()
+    local row_spacing = makeRow(Icons.ALIGN .. "  " .. _("Line spacing"), self.spacing_val, function()
         UIManager:show(SpinWidget:new{
             title_text      = _("Line spacing"),
             value           = self.s.line_spacing,

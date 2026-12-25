@@ -29,6 +29,7 @@ local Size            = require("ui/size")
 local T               = require("ffi/util").template
 local TextBoxWidget   = require("ui/widget/textboxwidget")
 local TextWidget      = require("ui/widget/textwidget")
+local MenuLabels      = require("readrss/ui/menu_labels")
 local TitleBar        = require("ui/widget/titlebar")
 local UIManager       = require("ui/uimanager")
 local VerticalGroup   = require("ui/widget/verticalgroup")
@@ -130,11 +131,6 @@ function QuickRSSUI:init()
     local title_h = self.title_bar:getSize().h
 
     -- ── Pagination footer ────────────────────────────────────────────────────
-    self.filter_button = Button:new{
-        text       = Icons.FILTER .. "  " .. (self.filter_today and "今日" or _("All Feeds")),
-        callback   = function() self:_openFilterDialog() end,
-        bordersize = 0,
-    }
     self.prev_button = Button:new{
         icon      = "chevron.left",
         callback  = function() self:prevPage() end,
@@ -171,17 +167,24 @@ function QuickRSSUI:init()
         self.next_button,
     }
 
-    -- Footer: filter button left-aligned, page nav right-aligned.
-    local filter_pad = PAD
+    -- Reserve the page controls first. A long feed name cannot squeeze the
+    -- arrows or wrap the footer; only the feed name is ellipsized.
     local nav_w = self.page_nav:getSize().w
-    local filter_w = self.filter_button:getSize().w
-    local spacer_w = math.max(0, screen_w - filter_w - nav_w - filter_pad - PAD)
+    self.filter_width = math.max(1, screen_w - nav_w - PAD * 2)
+    self.filter_button = Button:new{
+        text = self:_filterLabel(),
+        callback = function() self:_openFilterDialog() end,
+        bordersize = 0, margin = 0, padding_h = PAD, padding_v = 0,
+        width = self.filter_width, height = btn_h, align = "left",
+        text_font_face = "cfont", text_font_size = MenuLabels.FOOTER_SIZE,
+        text_font_bold = false, avoid_text_truncation = false,
+    }
     self.footer_group = HorizontalGroup:new{
         align = "center",
-        HorizontalSpan:new{ width = filter_pad },
+        HorizontalSpan:new{ width = PAD },
         self.filter_button,
-        HorizontalSpan:new{ width = spacer_w },
         self.page_nav,
+        HorizontalSpan:new{ width = PAD },
     }
     local footer = CenterContainer:new{
         dimen = Geom:new{ w = screen_w, h = footer_h },
@@ -462,78 +465,65 @@ end
 -- Show the hamburger dropdown menu.
 function QuickRSSUI:_openMenu()
     local dialog
+    local item=MenuLabels.item
+    local refreshing=self._refresh
     dialog = ButtonDialog:new{
+        title = Icons.SETTINGS .. "  ReadRSS 菜单",
+        title_align = "center",
+        width_factor = 0.94,
         buttons = {
             {
-                {text=(self.filter_today and "✓ " or "").."今日新闻",callback=function() UIManager:close(dialog);self:_switchView(true) end},
-                {text=(not self.filter_today and "✓ " or "").."全部新闻",callback=function() UIManager:close(dialog);self:_switchView(false) end},
+                item(Icons.CALENDAR,"今日新闻",function() UIManager:close(dialog);self:_switchView(true) end,self.filter_today),
+                item(Icons.NEWS,"全部新闻",function() UIManager:close(dialog);self:_switchView(false) end,not self.filter_today),
             },
-            {{ text = self._refresh and ("停止刷新 ("..self._refresh.done.."/"..self._refresh.total..")")
-                or (Icons.FETCH .. "  " .. _("Fetch Articles")), callback = function()
-                UIManager:close(dialog)
-                if self._refresh then
-                    self:_stopRefresh()
-                    self:_applyFilter(true)
-                    self:_notify("已停止，已加载文章保留")
-                else
-                    UIManager:nextTick(function() self:_fetch() end)
-                end
-            end }},
-            {{ text = "刷新结果", callback = function()
-                UIManager:close(dialog)
-                local st=self._refresh or self._last_refresh
-                local msg=st and ("完成 "..st.done.."/"..st.total.."，失败 "..st.failed) or "尚未刷新"
-                if st and #st.errors>0 then msg=msg.."\n"..table.concat(st.errors,"\n") end
-                local TextViewer=require("ui/widget/textviewer")
-                UIManager:show(TextViewer:new{title="ReadRSS 刷新结果",text=msg})
-            end }},
-            {{ text = "只重试失败的源", callback = function()
-                UIManager:close(dialog)
-                if self._refresh then self:_notify("当前正在刷新")
-                elseif self._last_refresh and #self._last_refresh.failed_feeds>0 then
-                    UIManager:nextTick(function() self:_fetch(true) end)
-                else self:_notify("没有需要重试的源") end
-            end }},
-            {{ text = self.safe_thumbnails and "诊断模式：启用封面" or "诊断模式：暂停封面", callback=function()
-                UIManager:close(dialog)
-                self.safe_thumbnails=not self.safe_thumbnails
-                Diagnostic.stage(self.safe_thumbnails and "thumbnail disabled for session" or "thumbnail enabled for session")
-                self:_populateItems()
-            end }},
-            {{ text = "RSSHub 订阅中心", callback = function()
-                UIManager:close(dialog)
-                self:_openCatalog()
-            end }},
-            -- Config actions: two buttons side by side
             {
-                { text = Icons.FEEDS    .. "  " .. _("Feeds"),    callback = function()
+                item(refreshing and Icons.STOP or Icons.FETCH,
+                    refreshing and ("停止 "..refreshing.done.."/"..refreshing.total) or "刷新新闻",function()
                     UIManager:close(dialog)
-                    self:_openFeedList()
-                end },
-                { text = Icons.SETTINGS .. "  " .. _("Settings"), callback = function()
+                    if self._refresh then
+                        self:_stopRefresh()
+                        self:_applyFilter(true)
+                        self:_notify("已停止，已加载文章保留")
+                    else UIManager:nextTick(function() self:_fetch() end) end
+                end),
+                item(Icons.RESULTS,"刷新结果",function()
                     UIManager:close(dialog)
-                    self:_openSettings()
-                end },
+                    local st=self._refresh or self._last_refresh
+                    local msg=st and ("完成 "..st.done.."/"..st.total.."，失败 "..st.failed) or "尚未刷新"
+                    if st and #st.errors>0 then msg=msg.."\n"..table.concat(st.errors,"\n") end
+                    local TextViewer=require("ui/widget/textviewer")
+                    UIManager:show(TextViewer:new{title="ReadRSS 刷新结果",text=msg})
+                end),
             },
-            -- Destructive actions side by side
             {
-                { text = Icons.CLEAR .. "  " .. _("Delete Read"), callback = function()
+                item(Icons.RETRY,"重试失败源",function()
                     UIManager:close(dialog)
-                    self:_clearReadArticles()
-                end },
-                { text = Icons.CLEAR .. "  " .. _("Delete Saved"), callback = function()
+                    if self._refresh then self:_notify("当前正在刷新")
+                    elseif self._last_refresh and #self._last_refresh.failed_feeds>0 then UIManager:nextTick(function() self:_fetch(true) end)
+                    else self:_notify("没有需要重试的源") end
+                end),
+                item(Icons.IMAGE,self.safe_thumbnails and "恢复封面" or "暂停封面",function()
                     UIManager:close(dialog)
-                    self:_deleteSavedArticles()
-                end },
+                    self.safe_thumbnails=not self.safe_thumbnails
+                    Diagnostic.stage(self.safe_thumbnails and "thumbnail disabled for session" or "thumbnail enabled for session")
+                    self:_populateItems()
+                end,self.safe_thumbnails==true),
             },
-            {{ text = Icons.CLEAR .. "  " .. _("Delete All Cache"), callback = function()
-                UIManager:close(dialog)
-                self:_clearCache()
-            end }},
-            {{ text = Icons.INFO .. "  " .. _("About"), callback = function()
-                UIManager:close(dialog)
-                self:_openAbout()
-            end }},
+            {
+                item(Icons.TRANSLATE,"RSSHub 中心",function() UIManager:close(dialog);self:_openCatalog() end),
+                item(Icons.FEEDS,"订阅源",function() UIManager:close(dialog);self:_openFeedList() end),
+            },
+            {
+                item(Icons.SETTINGS,"设置",function() UIManager:close(dialog);self:_openSettings() end),
+                item(Icons.INFO,"关于",function() UIManager:close(dialog);self:_openAbout() end),
+            },
+            {
+                item(Icons.CLEAR,"清理已读",function() UIManager:close(dialog);self:_clearReadArticles() end),
+                item(Icons.CLEAR,"删除收藏",function() UIManager:close(dialog);self:_deleteSavedArticles() end),
+            },
+            {
+                item(Icons.CLEAR,"清空缓存",function() UIManager:close(dialog);self:_clearCache() end),
+            },
         },
     }
     UIManager:show(dialog)
@@ -671,7 +661,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.3-test.4\n"
+        text = "ReadRSS v1.0.3-test.5\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"
@@ -730,109 +720,69 @@ end
 
 -- Open a dialog to pick feed filter and unread toggle.
 function QuickRSSUI:_openFilterDialog()
-    -- Collect unique feed names from articles
-    local seen = {}
-    local feed_names = {}
+    -- Collect unique actual feed names from cached articles; include current
+    -- selection even if its last article was removed.
+    local seen,feed_names = {},{}
     for _, art in ipairs(self.articles) do
-        if art.source and not seen[art.source] then
-            seen[art.source] = true
+        if type(art.source)=="string" and art.source~="" and not seen[art.source] then
+            seen[art.source]=true
             table.insert(feed_names, art.source)
         end
     end
+    if self.filter_feed and not seen[self.filter_feed] then table.insert(feed_names,self.filter_feed) end
     table.sort(feed_names)
-
-    local check = "\u{f00c}  "  -- NerdFont check mark prefix
+    local item=MenuLabels.item
     local dialog
+    local function selectFeed(name)
+        UIManager:close(dialog)
+        self.filter_feed=name
+        self:_updateFilterButton()
+        self:_applyFilter()
+    end
     local buttons = {
         {
-            {text=(self.filter_today and check or "").."今日",callback=function() UIManager:close(dialog);self:_switchView(true) end},
-            {text=(not self.filter_today and check or "").."全部",callback=function() UIManager:close(dialog);self:_switchView(false) end},
+            item(Icons.CALENDAR,"今日新闻",function() UIManager:close(dialog);self:_switchView(true) end,self.filter_today),
+            item(Icons.NEWS,"全部新闻",function() UIManager:close(dialog);self:_switchView(false) end,not self.filter_today),
         },
-        -- Unread toggle
-        {{ text = Icons.BOOK .. "  " .. (self.filter_unread
-                and _("Showing Unread Only")
-                or  _("Show Unread Only")),
-           callback = function()
-               UIManager:close(dialog)
-               self.filter_unread = not self.filter_unread
-               self:_updateFilterButton()
-               self:_applyFilter()
-           end
-        }},
-        -- Saved toggle
-        {{ text = Icons.SAVE .. "  " .. (self.filter_saved
-                and _("Showing Saved Only")
-                or  _("Show Saved Only")),
-           callback = function()
-               UIManager:close(dialog)
-               self.filter_saved = not self.filter_saved
-               self:_updateFilterButton()
-               self:_applyFilter()
-           end
-        }},
-        -- All Feeds
-        {{ text = (self.filter_feed == nil and check or "") .. _("All Feeds"),
-           callback = function()
-               UIManager:close(dialog)
-               self.filter_feed = nil
-               self:_updateFilterButton()
-               self:_applyFilter()
-           end
-        }},
+        {
+            item(Icons.BOOK,"只看未读",function()
+                UIManager:close(dialog)
+                self.filter_unread=not self.filter_unread
+                self:_updateFilterButton()
+                self:_applyFilter()
+            end,self.filter_unread),
+            item(Icons.SAVE,"只看收藏",function()
+                UIManager:close(dialog)
+                self.filter_saved=not self.filter_saved
+                self:_updateFilterButton()
+                self:_applyFilter()
+            end,self.filter_saved),
+        },
+        {item(Icons.LIST,"全部订阅源",function() selectFeed(nil) end,self.filter_feed==nil)},
     }
-    for _, name in ipairs(feed_names) do
-        table.insert(buttons, {
-            { text = (self.filter_feed == name and check or "") .. name,
-              callback = function()
-                  UIManager:close(dialog)
-                  self.filter_feed = name
-                  self:_updateFilterButton()
-                  self:_applyFilter()
-              end
-            }
-        })
+    for _,name in ipairs(feed_names) do
+        local feed_name=name
+        buttons[#buttons+1]={item(Icons.FEEDS,feed_name,function() selectFeed(feed_name) end,self.filter_feed==feed_name)}
     end
-
-    dialog = ButtonDialog:new{
-        title = _("Filter Articles"),
-        title_align = "center",
-        buttons = buttons,
+    dialog=ButtonDialog:new{
+        title=Icons.FILTER.."  筛选新闻",
+        title_align="center",width_factor=0.94,
+        buttons=buttons,
     }
     UIManager:show(dialog)
 end
 
--- Update the filter button text to reflect current feed + unread state.
-function QuickRSSUI:_updateFilterButton()
-    local label = Icons.FILTER .. "  "
-    if self.filter_feed then
-        label = label .. (self.filter_today and "今日·单源" or "单个订阅源")
-    else
-        label = label .. (self.filter_today and "今日" or _("All Feeds"))
-    end
-    local filters = {}
-    if self.filter_unread then table.insert(filters, _("Unread")) end
-    if self.filter_saved  then table.insert(filters, _("Saved"))  end
-    if #filters > 0 then
-        label = label .. " (" .. table.concat(filters, ", ") .. ")"
-    end
-    self.filter_button:setText(label)
-    self:_rebuildFooter()
+function QuickRSSUI:_filterLabel()
+    return MenuLabels.footer(self.filter_feed,self.filter_today,self.filter_unread,self.filter_saved,
+        self.filter_width or Screen:getWidth(),PAD,TextWidget,Font:getFace("cfont",MenuLabels.FOOTER_SIZE))
 end
 
--- Rebuild footer layout after filter button text changes.
-function QuickRSSUI:_rebuildFooter()
-    local screen_w = Screen:getWidth()
-    local filter_pad = PAD
-    local nav_w = self.page_nav:getSize().w
-    local filter_w = self.filter_button:getSize().w
-    local spacer_w = math.max(0, screen_w - filter_w - nav_w - filter_pad - PAD)
-
-    self.footer_group:clear()
-    self.footer_group:resetLayout()
-    table.insert(self.footer_group, HorizontalSpan:new{ width = filter_pad })
-    table.insert(self.footer_group, self.filter_button)
-    table.insert(self.footer_group, HorizontalSpan:new{ width = spacer_w })
-    table.insert(self.footer_group, self.page_nav)
+function QuickRSSUI:_updateFilterButton()
+    if not self.filter_button then return end
+    self.filter_button:setText(self:_filterLabel(),self.filter_width)
+    -- Same reserved width: keep existing controls alive and only reset layout.
+    if self.footer_group then self.footer_group:resetLayout() end
+    if self.outer_group then self.outer_group:resetLayout() end
 end
 
 -- Long-press context menu for a single article.

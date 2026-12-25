@@ -1,0 +1,35 @@
+package.path="readrss.koplugin/?.lua;"..package.path
+local M=require("readrss/ui/menu_labels")
+local Icons=require("readrss/ui/icons")
+local calls,freed=0,0
+-- Measurement doubles: UTF-8 glyph count; real TextWidget compatibility is
+-- exercised separately through text_measure.lua.
+local function width(str)
+    local n=0
+    for _ in str:gmatch("[^\128-\191]") do n=n+1 end
+    return n*10
+end
+local TW={getTextWidth=width}
+local function footer(s,t,u,v,w)
+    return M.footer(s,t,u,v,w or 250,6,TW,{})
+end
+assert(footer("IT之家",false,true,false)==Icons.FILTER.."  IT之家 · 未读")
+assert(footer("量子位",true,false,true)==Icons.FILTER.."  量子位 · 收藏")
+assert(footer(nil,true,true,false)==Icons.FILTER.."  今日 · 未读")
+assert(footer(nil,false,false,false)==Icons.FILTER.."  全部")
+local long=footer(string.rep("新闻",40),false,true,true,220)
+assert(long:find("… · 未读 · 收藏",1,true) and width(long)<=206)
+assert(not long:find("单个订阅源",1,true) and not long:find("(",1,true))
+-- Legacy instance API; ensure temporary widgets are freed after measurement.
+TW.getTextWidth=nil
+TW.new=function(_,args)
+    calls=calls+1
+    return {getSize=function()return {w=width(args.text)}end,free=function()freed=freed+1 end}
+end
+assert(footer("很长的订阅源名称测试",false,true,false,180):find("… · 未读",1,true))
+assert(calls>0 and calls==freed)
+local entry=M.item(Icons.CALENDAR,"今日新闻",function() calls=calls+1 end,true)
+assert(entry.text:sub(1,#Icons.CALENDAR)==Icons.CALENDAR and entry.checked_func() and entry.align=="left")
+local old=calls;entry.callback();assert(calls==old+1)
+assert(not M.item(Icons.NEWS,"全部新闻",function()end,false).checked_func())
+print("PASS: source names, dot statuses, long UTF-8 labels, legacy measurement cleanup and checked icon entries")
