@@ -2,7 +2,7 @@
 
 面向 KOReader 与电子墨水屏的中文 RSS 阅读器，基于 [QuickRSS](https://github.com/qewer33/quickrss.koplugin) 的 MIT 开源代码独立优化。非原项目、KOReader 或 RSSHub 官方产品。
 
-> **正文兼容性修复测试版：** [v1.0.3-test.2（预发行）](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.3-test.2)，修复旧版 KOReader 缺少 `TextWidget.getTextWidth` 导致点击正文闪退的问题，已通过兼容性模拟回归；[安装和诊断说明](https://github.com/maxivia/ReadRSS/blob/v1.0.3-test.2/README.md)。待真机复测，Storefront 正式版仍为 v1.0.2。
+> **最新测试版：** [v1.0.3-test.3（预发行）](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.3-test.3)。音量键先翻正文、到边界再切换文章；独立标题字号与自然左对齐；保留 test.2 的旧版测宽兼容修复。[安装与诊断说明](https://github.com/maxivia/ReadRSS/blob/v1.0.3-test.3/README.md)。模拟回归通过，待文石真机复测，Storefront 正式版仍为 v1.0.2。
 
 ## v1.0.2 独立数据与内存优化
 
