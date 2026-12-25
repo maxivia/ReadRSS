@@ -110,7 +110,7 @@ function QuickRSSUI:init()
         PrevPage = { { "RPgBack" }, { "LPgBack" }, doc = "prev page" },
     }
 
-    -- Swipe left/right to flip pages
+    -- Swipe left/right to flip pages; swipe down inside the list to refresh.
     self.ges_events.Swipe = {
         GestureRange:new{
             ges   = "swipe",
@@ -193,6 +193,7 @@ function QuickRSSUI:init()
     }
 
     -- ── Article list area ────────────────────────────────────────────────────
+    self.list_top       = title_h
     self.list_h         = screen_h - title_h - footer_h
     self.items_per_page = math.max(1, math.floor((self.list_h+Size.line.thin) / (ITEM_HEIGHT+Size.line.thin)))
     self.item_width     = screen_w
@@ -263,7 +264,7 @@ function QuickRSSUI:_loadFromCache()
     Diagnostic.stage("cache loaded: "..#articles.." entries")
     self.filtered=nil
     if #articles == 0 then
-        self:_showStatus(self.filter_today and "今日暂无新闻。\n打开菜单刷新新闻。" or _("No articles yet.\nOpen the menu to fetch."))
+        self:_showStatus(self.filter_today and "今日暂无新闻。\n下拉刷新新闻。" or "暂无新闻。\n下拉刷新新闻。")
     else
         sortByDate(articles)
         self.articles = articles
@@ -287,16 +288,44 @@ function QuickRSSUI:_notify(message)
     UIManager:show(Notification:new{text=message})
 end
 
-function QuickRSSUI:_fetch(retry_only)
+function QuickRSSUI:_refreshCurrent()
+    if self._closed then return end
+    if self._refresh then
+        self:_notify("正在刷新，请稍候")
+        return
+    end
+    self:_fetch(false,self.filter_feed)
+end
+
+function QuickRSSUI:_fetch(retry_only, source)
     if self._closed or self._refresh then return end
-    local feeds=retry_only and self._last_refresh and self._last_refresh.failed_feeds or Config.getFeeds()
+    local feeds
+    if retry_only then
+        local last=self._last_refresh
+        feeds=last and last.failed_feeds or {}
+        source=last and last.source
+    else
+        feeds=Config.getFeeds()
+    end
+    if source then
+        local selected={}
+        for _,feed in ipairs(feeds) do
+            if feed.name==source then selected[#selected+1]=feed end
+        end
+        feeds=selected
+    end
     local settings=Config.getArticleSettings()
-    if #feeds==0 then self:_notify("没有订阅源"); return end
-    local state={done=0, failed=0, total=#feeds, dirty=0, errors={},failed_feeds={},limited_hosts={}}
+    if #feeds==0 then
+        self:_notify(source and "该订阅源已不在当前订阅列表中" or "没有订阅源")
+        return
+    end
+    local state={done=0, failed=0, total=#feeds, dirty=0, errors={},failed_feeds={},limited_hosts={},source=source}
     self._refresh=state
     self:_updateTitle()
     self._thumb_failed={}
-    if #self.articles==0 then self:_showStatus("后台加载中 0 / "..#feeds) end
+    if #self.articles==0 or (source and self.filter_feed==source and self.filtered and #self.filtered==0) then
+        self:_showStatus(source and "正在刷新当前订阅源…" or ("后台加载中 0 / "..#feeds))
+    end
     local function launch()
         if self._closed or self._refresh~=state or state.launched then return end
         state.launched=true
@@ -346,16 +375,16 @@ function QuickRSSUI:_fetch(retry_only)
                     if not self._reading then self:_applyFilter(true) end
                 end
                 if finished then
-                    if not self._reading then Merge.prune(self.articles,settings.items_per_feed,settings.max_cache_age_days,os.time()) end
+                    if not self._reading then Merge.prune(self.articles,settings.items_per_feed,settings.max_cache_age_days,os.time(),state.source) end
                     self._refresh=nil
                     self:_updateTitle()
                     self._last_refresh=state
                     Cache.saveArticles(self.articles)
                     if Cache.pruneOrphanedBodies then Cache.pruneOrphanedBodies(self.articles,false) end
-                    if #self.articles==0 and not self._reading then
-                        self:_showStatus("暂无文章，请检查订阅源。")
+                    if #self.articles==0 and not self._reading and not self.filter_feed then
+                        self:_showStatus("暂无文章，请检查订阅源。\n下拉刷新。")
                     elseif not self._reading then self:_applyFilter(true) end
-                    self:_notify("刷新完成 "..(state.total-state.failed).."/"..state.total.."，失败 "..state.failed.." 个源")
+                    self:_notify((state.source and "当前订阅刷新完成 " or "刷新完成 ")..(state.total-state.failed).."/"..state.total.."，失败 "..state.failed.." 个源")
                 end
             end)
             end
@@ -469,21 +498,17 @@ function QuickRSSUI:_openMenu()
     local item=MenuLabels.item
     local section=MenuLabels.section
     local refreshing=self._refresh
-    dialog = ButtonDialog:new{
-        title = Icons.SETTINGS .. "  ReadRSS 菜单",
-        title_align = "center",
-        width_factor = 0.94,
-        buttons = {
+    local buttons = {
             section("刷新与诊断"),
             {
                 item(refreshing and Icons.STOP or Icons.FETCH,
-                    refreshing and ("停止 "..refreshing.done.."/"..refreshing.total) or "刷新新闻",function()
+                    refreshing and ("停止 "..refreshing.done.."/"..refreshing.total) or (self.filter_feed and "刷新当前订阅" or "刷新新闻"),function()
                     UIManager:close(dialog)
                     if self._refresh then
                         self:_stopRefresh()
                         self:_applyFilter(true)
                         self:_notify("已停止，已加载文章保留")
-                    else UIManager:nextTick(function() self:_fetch() end) end
+                    else UIManager:nextTick(function() self:_refreshCurrent() end) end
                 end),
                 item(Icons.RESULTS,"刷新结果",function()
                     UIManager:close(dialog)
@@ -526,7 +551,17 @@ function QuickRSSUI:_openMenu()
                 item(Icons.SETTINGS,"设置",function() UIManager:close(dialog);self:_openSettings() end),
                 item(Icons.INFO,"关于",function() UIManager:close(dialog);self:_openAbout() end),
             },
-        },
+    }
+    if self.filter_feed and not refreshing then
+        table.insert(buttons,3,{item(Icons.FETCH,"刷新全部订阅",function()
+            UIManager:close(dialog)
+            UIManager:nextTick(function()
+                if self._refresh then self:_notify("正在刷新，请稍候") else self:_fetch() end
+            end)
+        end)})
+    end
+    dialog=ButtonDialog:new{
+        title=Icons.SETTINGS.."  ReadRSS 菜单",title_align="center",width_factor=0.94,buttons=buttons,
     }
     UIManager:show(dialog)
 end
@@ -663,7 +698,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.3-test.9\n"
+        text = "ReadRSS v1.0.3-test.10\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"
@@ -800,7 +835,15 @@ function QuickRSSUI:_populateItems()
     self.show_page = math.min(self.show_page, self.pages)
     if total == 0 then
         self:_cancelThumbs()
-        self:_showStatus(self.filter_today and "今日暂无符合条件的新闻。\n可刷新或切换全部新闻。" or "暂无符合条件的新闻。")
+        local message=self.filter_today and "今日暂无符合条件的新闻。" or "暂无符合条件的新闻。"
+        if self._refresh then
+            message=message.."\n后台刷新中…"
+        elseif self.filter_feed then
+            message=message.."\n下拉刷新当前订阅源"
+        else
+            message=message.."\n下拉刷新新闻"
+        end
+        self:_showStatus(message)
         return
     end
 
@@ -947,6 +990,14 @@ function QuickRSSUI:onSwipe(_, ges_ev)
         return true
     elseif ges_ev.direction == "east" then
         self:prevPage()
+        return true
+    elseif ges_ev.direction == "south" then
+        -- Only the list body initiates refresh, never a swipe from the top
+        -- system/title area or the footer. Works even on an empty list.
+        local y=ges_ev.pos and ges_ev.pos.y
+        if type(y)~="number" or not self.list_top or not self.list_h
+            or y<self.list_top or y>=self.list_top+self.list_h then return false end
+        self:_refreshCurrent()
         return true
     elseif ges_ev.direction == "northeast"
         or ges_ev.direction == "northwest"
