@@ -2,7 +2,7 @@
 
 面向 KOReader 与电子墨水屏的中文 RSS 阅读器，基于 [QuickRSS](https://github.com/qewer33/quickrss.koplugin) 的 MIT 开源代码独立优化。非原项目、KOReader 或 RSSHub 官方产品。
 
-> **最新测试版：** [v1.0.3-test.4（预发行）](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.3-test.4)。保留两端对齐并改善中英混排间距；音量键优先逐页翻正文、独立标题字号，延续旧版测宽兼容修复。[安装与诊断说明](https://github.com/maxivia/ReadRSS/blob/v1.0.3-test.4/README.md)。模拟回归通过，待文石真机复测，Storefront 正式版仍为 v1.0.2。
+> **最新测试版：** [v1.0.3-test.5（预发行）](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.3-test.5)。双列图标菜单、筛选状态和真实订阅源名称；保留两端对齐、音量键逐页翻正文与独立标题字号。[安装与诊断说明](https://github.com/maxivia/ReadRSS/blob/v1.0.3-test.5/README.md)。模拟回归通过，待文石真机复测，Storefront 正式版仍为 v1.0.2。
 
 ## v1.0.2 独立数据与内存优化
 
