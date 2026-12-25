@@ -123,6 +123,7 @@ end
 local DEFAULT_READER_SETTINGS = {
     font_file    = "",   -- "" = let MuPDF use its default serif
     font_size    = 21.0, -- pt (matches KOReader's default)
+    title_font_size = 26.0, -- pt, independent article headline size
     line_spacing = 15,   -- x10 (15 → 1.5)
 }
 
@@ -135,6 +136,7 @@ function Config.getReaderSettings()
     return {
         font_file    = val("font_file"),
         font_size    = val("font_size"),
+        title_font_size = math.max(12, math.min(255, tonumber(val("title_font_size")) or DEFAULT_READER_SETTINGS.title_font_size)),
         line_spacing = val("line_spacing"),
     }
 end

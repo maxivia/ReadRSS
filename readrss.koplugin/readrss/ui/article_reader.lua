@@ -34,6 +34,7 @@ local Size             = require("ui/size")
 local TitleBar         = require("ui/widget/titlebar")
 local TextWidget       = require("ui/widget/textwidget")
 local TextMeasure      = require("readrss/ui/text_measure")
+local Pagination       = require("readrss/ui/pagination")
 local Content          = require("readrss/data/content")
 local Translator       = require("ui/translator")
 local UIManager        = require("ui/uimanager")
@@ -107,6 +108,7 @@ local function makeCSS(prefs)
         font_family = '"UserFont", serif'
     end
     local scaled_size = Screen:scaleBySize(prefs.font_size)
+    local title_size = Screen:scaleBySize(prefs.title_font_size or 26)
     return font_face_rule .. string.format([[
 @page { margin: 0; }
 body {
@@ -114,10 +116,11 @@ body {
     font-family: %s;
     font-size: %.1fpt;
     line-height: %.1f;
-    text-align: justify;
+    text-align: left;
 }
 .content             { margin: 0 1em 0 1.5em; padding-top: 0.5em; }
-p                    { margin: 0.6em 0; }
+p                    { margin: 0.6em 0; text-align: left; }
+h1.article-title     { font-size: %.1fpt; line-height: 1.25; }
 h1, h2, h3, h4, h5  { font-weight: bold; margin: 0.8em 0 0.3em; }
 img                  { min-width: 40%% !important; max-width: 100%% !important; height: auto !important; display: block !important; margin: 0.5em auto !important; }
 ol, ul               { margin: 0.5em 0; padding: 0 1.7em; }
@@ -128,7 +131,7 @@ a                    { text-decoration: underline; }
 .meta                { font-size: 0.85em; margin: 0 0 0.8em; }
 hr                   { border: none; border-top: 1px solid #999999; margin: 0.8em 0 1em; }
 figure               { text-align: center; margin: 0.5em 0; }
-]], font_family, scaled_size, prefs.line_spacing / 10)
+]], font_family, scaled_size, prefs.line_spacing / 10, title_size)
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -326,7 +329,7 @@ function ArticleReader:_buildHtml()
 
     -- Title as H1
     table.insert(content_parts,
-        '<h1>' .. escapeHtml(self.article.title) .. '</h1>')
+        '<h1 class="article-title">' .. escapeHtml(self.article.title) .. '</h1>')
 
     -- Meta line: "Source · Date · reading time" (omit empty parts)
     local meta_parts = {}
@@ -473,7 +476,7 @@ function ArticleReader:_applyPrefs(prefs)
     stage("reflow begin")
     self.prefs = prefs
     local old=self.layout_group[self.scroll_idx]
-    local ratio=old and old.getCurrentRatio and old:getCurrentRatio() or 0
+    local ratio=Pagination.ratio(old)
     -- Release the previous MuPDF document/BlitBuffers before allocating a
     -- replacement. Do not have two complete HTML readers alive at once.
     if old and old.free then old:free() end
@@ -687,16 +690,26 @@ function ArticleReader:_loadAssets(force)
 end
 
 -- KOReader's Android key map translates volume up/down to LPgBack/LPgFwd.
--- Intercept the raw key event before ScrollHtmlWidget sees it, so it changes
--- articles rather than scrolling the same article.
+-- Scroll the current article first; switch articles only at a confirmed
+-- page boundary. Consume the event so the child cannot also turn a page.
+function ArticleReader:_turnPage(direction)
+    if self._reader_closed then return end
+    local scroll=self.layout_group and self.layout_group[self.scroll_idx]
+    local result,err=Pagination.turn(scroll,direction)
+    if result=="boundary" then
+        self:_navigateTo(self.article_index+direction,direction<0)
+    elseif err then
+        Diagnostic.stage("reader page turn error: "..tostring(err):sub(1,500))
+    end
+end
 function ArticleReader:handleEvent(event)
     if event and event.handler=="onKeyPress" and event.args then
         local key=event.args[1]
         if key and key.match then
             if key:match({"LPgBack"}) or key:match({"RPgBack"}) then
-                self:_navigateTo(self.article_index-1);return true
+                self:_turnPage(-1);return true
             elseif key:match({"LPgFwd"}) or key:match({"RPgFwd"}) then
-                self:_navigateTo(self.article_index+1);return true
+                self:_turnPage(1);return true
             end
         end
     end
@@ -720,7 +733,7 @@ function ArticleReader:onSwipe(_, ges_ev)
 end
 
 -- Close the current reader and open the article at new_idx in the list.
-function ArticleReader:_navigateTo(new_idx)
+function ArticleReader:_navigateTo(new_idx, start_at_end)
     if self._reader_closed or not self.articles
     or new_idx < 1 or new_idx > #self.articles then
         return
@@ -736,13 +749,19 @@ function ArticleReader:_navigateTo(new_idx)
     self.html=nil
     if Cache.releaseBody then Cache.releaseBody(self.article) end
     Memory.collect()
-    UIManager:show(ArticleReader:new{
+    local reader=ArticleReader:new{
         article       = target,
         articles      = self.articles,
         article_index = new_idx,
         on_close      = self.on_close,  -- pass through
         all_articles  = self.all_articles,
-    })
+    }
+    UIManager:show(reader)
+    if start_at_end then
+        local scroll=reader.layout_group and reader.layout_group[reader.scroll_idx]
+        local ok,err=Pagination.toEnd(scroll)
+        if not ok and err then Diagnostic.stage("reader previous end error: "..tostring(err):sub(1,500)) end
+    end
 end
 
 return ArticleReader

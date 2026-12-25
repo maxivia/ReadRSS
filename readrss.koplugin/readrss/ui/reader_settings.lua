@@ -103,6 +103,10 @@ function ReaderSettingsUI:init()
         text = string.format("%.1f pt", self.s.font_size),
         face = VALUE_FACE,
     }
+    self.title_size_val = TextWidget:new{
+        text = string.format("%.1f pt", self.s.title_font_size),
+        face = VALUE_FACE,
+    }
     self.spacing_val = TextWidget:new{
         text = spacingText(self.s.line_spacing),
         face = VALUE_FACE,
@@ -113,7 +117,7 @@ function ReaderSettingsUI:init()
         return SR.makeRow(inner_w, label, val_widget, on_tap)
     end
 
-    -- ── Three rows ────────────────────────────────────────────────────────────
+    -- ── Four rows ────────────────────────────────────────────────────────────
     local row_font = makeRow(_("Font"), self.font_val, function()
         local fonts = scanFonts()
         local buttons = {}
@@ -136,9 +140,9 @@ function ReaderSettingsUI:init()
         UIManager:show(font_dialog)
     end)
 
-    local row_size = makeRow(_("Font size"), self.size_val, function()
+    local row_size = makeRow("正文字号", self.size_val, function()
         UIManager:show(SpinWidget:new{
-            title_text      = _("Font size"),
+            title_text      = "正文字号",
             value           = self.s.font_size,
             value_min       = 12,
             value_max       = 255,
@@ -151,6 +155,28 @@ function ReaderSettingsUI:init()
                 self.s.font_size = spin.value
                 Config.saveReaderSettings(self.s)
                 self.size_val:setText(string.format("%.1f pt", spin.value))
+                self.rows_group:resetLayout()
+                UIManager:setDirty(self, function() return "ui", self.dimen end)
+                if self.on_change then self.on_change(self.s) end
+            end,
+        })
+    end)
+
+    local row_title_size = makeRow("标题字号", self.title_size_val, function()
+        UIManager:show(SpinWidget:new{
+            title_text      = "标题字号",
+            value           = self.s.title_font_size,
+            value_min       = 12,
+            value_max       = 255,
+            value_step      = 0.5,
+            value_hold_step = 4,
+            default_value   = 26,
+            precision       = "%.1f",
+            unit            = _("pt"),
+            callback = function(spin)
+                self.s.title_font_size = spin.value
+                Config.saveReaderSettings(self.s)
+                self.title_size_val:setText(string.format("%.1f pt", spin.value))
                 self.rows_group:resetLayout()
                 UIManager:setDirty(self, function() return "ui", self.dimen end)
                 if self.on_change then self.on_change(self.s) end
@@ -192,11 +218,13 @@ function ReaderSettingsUI:init()
         sep(),
         CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row_size },
         sep(),
+        CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row_title_size },
+        sep(),
         CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row_spacing },
     }
 
     -- ── Popup frame (height computed from content) ─────────────────────────────
-    local rows_content_h = ROW_H * 3 + Size.line.thin * 2
+    local rows_content_h = ROW_H * 4 + Size.line.thin * 3
     local popup_h        = title_bar_h + rows_content_h + 2 * Size.border.window
 
     local popup = FrameContainer:new{
