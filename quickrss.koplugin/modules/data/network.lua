@@ -1,0 +1,71 @@
+-- One bounded HTTP/HTTPS client for feeds and images. No TLS downgrade or
+-- retry of rejected requests; explicit cross-protocol redirects.
+local N={}
+local function scheme(url) return type(url)=="string" and url:match("^(https?)://") end
+local redirects={[301]=true,[302]=true,[303]=true,[307]=true,[308]=true}
+function N.host(url)
+    local authority=type(url)=="string" and url:match("^https?://([^/?#]+)")
+    return authority and authority:lower() or nil
+end
+function N.get(url, opts)
+    opts=opts or {}
+    local current,seen=url,{}
+    for _=1,5 do
+        local protocol=scheme(current)
+        if not protocol then return nil,"不支持的网络地址" end
+        if seen[current] then return nil,"重定向循环" end
+        seen[current]=true
+        local http=require(protocol=="https" and "ssl.https" or "socket.http")
+        local socketutil=require("socketutil")
+        local chunks,size={},0
+        socketutil:set_timeout(opts.block or 5,opts.total or 12)
+        local ok,result,code,headers,status=pcall(http.request,{
+            url=current, method="GET",redirect=false,
+            headers={["user-agent"]="ReadRSS/1.0.0 (KOReader)",
+                accept=opts.accept or "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.5",
+                ["accept-encoding"]="identity"},
+            sink=function(chunk,err)
+                if err then return nil,err end
+                if chunk then
+                    size=size+#chunk
+                    if size>(opts.limit or 8*1024*1024) then return nil,"Response too large" end
+                    chunks[#chunks+1]=chunk
+                end
+                return 1
+            end,
+        })
+        socketutil:reset_timeout()
+        if not ok then return nil,tostring(result) end
+        if not result then return nil,tostring(code) end
+        code=tonumber(code)
+        if code==200 then return table.concat(chunks),nil,headers end
+        if redirects[code] then
+            local location=headers and (headers.location or headers.Location)
+            if type(location)~="string" or location=="" then return nil,"重定向地址缺失" end
+            if not scheme(location) then
+                local good,resolved=pcall(function()return require("socket.url").absolute(current,location)end)
+                if not good then return nil,"重定向地址无效" end
+                location=resolved
+            end
+            if not scheme(location) then return nil,"不支持的重定向地址" end
+            if protocol=="https" and scheme(location)=="http" then return nil,"拒绝不安全的 HTTPS 降级" end
+            current=location
+        else
+            local reason=code==429 and "请求过多，请稍后再试" or code==403 and "服务器拒绝访问"
+                or code==404 and "订阅地址不存在" or code==503 and "服务器暂不可用"
+                or code==502 and "上游服务异常" or code==504 and "上游请求超时" or tostring(status or "")
+            return nil,"HTTP "..tostring(code).." · "..reason,headers
+        end
+    end
+    return nil,"重定向次数过多"
+end
+function N.retryable(err)
+    if type(err)~="string" then return false end
+    if err:match("^HTTP ") then return false end
+    local e=err:lower()
+    -- Short transient socket failures only. Timeouts and server errors are
+    -- left to manual retry to avoid doubling large subscription refreshes.
+    return e:find("connection reset",1,true)~=nil or e:find("broken pipe",1,true)~=nil
+        or e:find("closed",1,true)~=nil or e:find("temporarily unavailable",1,true)~=nil
+end
+return N

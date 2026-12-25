@@ -1,0 +1,35 @@
+-- User-facing Simplified Chinese strings for this independent edition.
+-- Code/API identifiers, article text, source names and URLs remain intact.
+local native=require("gettext")
+local zh={
+ [" QuickRSS"]=" QuickRSS", ["QuickRSS"]="QuickRSS",
+ ["%1 d"]="%1 天", ["+ Add Feed"]="+ 添加订阅源",
+ ["About"]="关于", ["Add Feed"]="添加订阅源", ["Add"]="添加",
+ ["All Feeds"]="全部", ["Base font size for article cards in the feed list"]="新闻卡片的基础字号",
+ ["Cache cleared.\nOpen the menu to fetch."]="缓存已清理。\n打开菜单刷新新闻。",
+ ["Cancel"]="取消", ["Clear %1 read article(s)?\nThey won't reappear on future fetches."]="清除 %1 篇已读文章？\n下次刷新不会重复出现。",
+ ["Clear all cached articles and images?"]="清除缓存的新闻和图片？收藏将保留。",
+ ["Clear"]="清除", ["Copied to clipboard"]="已复制到剪贴板", ["Copy Link"]="复制链接", ["Copy"]="复制",
+ ["Custom"]="自定义", ["Default (Serif)"]="默认（衬线）", ["Default"]="默认",
+ ["Delete %1 saved article(s)?"]="删除 %1 篇收藏文章？", ["Delete All Cache"]="清空缓存",
+ ["Delete From Cache"]="从缓存删除", ["Delete Read"]="清理已读", ["Delete Saved"]="删除收藏", ["Delete"]="删除",
+ ["Dictionary"]="词典", ["Extraction service URL"]="全文提取服务地址", ["Feeds"]="订阅源",
+ ["Fetch Articles"]="刷新新闻", ["Filter Articles"]="筛选新闻", ["Font size"]="字号", ["Font"]="字体",
+ ["How many recent articles to keep from each feed"]="每个订阅源保留的最近文章数量",
+ ["Line spacing"]="行距", ["Link copied to clipboard"]="链接已复制",
+ ["Mark as Read"]="标为已读", ["Mark as Unread"]="标为未读",
+ ["Max cache age (days)"]="缓存保留天数", ["Name  (e.g. Ars Technica)"]="名称（例如：IT之家）", ["Never"]="永不过期",
+ ["No articles yet.\nOpen the menu to fetch."]="暂无文章。\n打开菜单刷新新闻。",
+ ["No content available."]="暂无正文。", ["No dictionary available"]="没有可用的词典",
+ ["No feeds yet.\nTap + Add Feed to get started."]="暂无订阅源。\n点击 + 添加订阅源。",
+ ["No read articles to clear."]="没有可清理的已读文章。", ["No saved articles to delete."]="没有可删除的收藏文章。",
+ ["Off"]="关", ["On"]="开", ["Page %1 of %2"]="%1 / %2 页", ["Page – of –"]="– / – 页",
+ ["QR Code"]="二维码", ["Reader Settings"]="阅读设置", ["Remove feed?\n"]="移除这个订阅源？\n", ["Remove"]="移除",
+ ["Restore default"]="恢复默认", ["Save Article"]="收藏文章", ["Save"]="保存", ["Saved"]="收藏",
+ ["Settings"]="设置", ["Show QR Code"]="显示二维码", ["Show Saved Only"]="只看收藏", ["Show Unread Only"]="只看未读",
+ ["Show stale-cache prompt after this many days without a refresh.\n0 = never expire automatically."]="超过此天数未更新的缓存会过期。\n0 = 永不过期。",
+ ["Showing Saved Only"]="正在显示收藏", ["Showing Unread Only"]="正在显示未读", ["Translate"]="翻译",
+ ["URL   (e.g. feeds.example.com/rss)"]="订阅地址（例如：feeds.example.com/rss）",
+ ["Unread"]="未读", ["Unsave Article"]="取消收藏", ["pt"]="pt",
+}
+return function(s) return zh[s] or native(s) end

@@ -1,0 +1,994 @@
+-- QuickRSS: UI Module
+-- Fullscreen article-list overlay. Fetches all configured feeds on open and
+-- merges their articles into a single paginated list.
+-- Tapping the settings icon (top-left) opens the feed management popup.
+
+local Button          = require("ui/widget/button")
+local ButtonDialog    = require("ui/widget/buttondialog")
+local CenterContainer = require("ui/widget/container/centercontainer")
+local InfoMessage     = require("ui/widget/infomessage")
+local Config          = require("modules/data/config")
+local Icons           = require("modules/ui/icons")
+local Device          = require("device")
+local Font            = require("ui/font")
+local FrameContainer  = require("ui/widget/container/framecontainer")
+local Geom            = require("ui/geometry")
+local GestureRange    = require("ui/gesturerange")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local HorizontalSpan  = require("ui/widget/horizontalspan")
+local InputContainer  = require("ui/widget/container/inputcontainer")
+local LineWidget      = require("ui/widget/linewidget")
+local Cache           = require("modules/data/cache")
+local lfs             = require("libs/libkoreader-lfs")
+local Parser          = require("modules/data/parser")
+local Worker          = require("modules/data/worker")
+local Merge           = require("modules/data/merge")
+local Content         = require("modules/data/content")
+local Images          = require("modules/data/images")
+local Size            = require("ui/size")
+local T               = require("ffi/util").template
+local TextBoxWidget   = require("ui/widget/textboxwidget")
+local TextWidget      = require("ui/widget/textwidget")
+local TitleBar        = require("ui/widget/titlebar")
+local UIManager       = require("ui/uimanager")
+local VerticalGroup   = require("ui/widget/verticalgroup")
+local VerticalSpan    = require("ui/widget/verticalspan")
+local _               = require("modules/ui/zh")
+
+-- ── Date-based sort helper ──────────────────────────────────────────────────
+local Date = require("modules/data/date")
+local Network = require("modules/data/network")
+local parseDate = Date.parse
+
+-- Sort articles newest-first by parsed date.  Articles without a parseable
+-- date keep their original (fetch) order, placed after all dated articles.
+local function sortByDate(articles)
+    -- Tag each article with its original index so dateless articles stay stable.
+    for i, art in ipairs(articles) do
+        art._sort_idx = i
+        art._sort_ts  = parseDate(art.date)
+    end
+    table.sort(articles, function(a, b)
+        if a._sort_ts and b._sort_ts then return a._sort_ts == b._sort_ts and a._sort_idx < b._sort_idx or a._sort_ts > b._sort_ts end
+        if a._sort_ts and not b._sort_ts then return true end
+        if not a._sort_ts and b._sort_ts then return false end
+        return a._sort_idx < b._sort_idx
+    end)
+    -- Clean up temporary keys
+    for _, art in ipairs(articles) do
+        art._sort_idx = nil
+        art._sort_ts  = nil
+    end
+end
+
+-- Pull in the card widget and the geometry constants it computed
+local ArticleItemModule = require("modules/ui/article_item")
+local ArticleItem       = ArticleItemModule.ArticleItem
+local ITEM_HEIGHT       = ArticleItemModule.ITEM_HEIGHT
+local PAD               = ArticleItemModule.PAD
+
+local Screen = Device.screen
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- QuickRSSUI: fullscreen overlay.
+--
+-- Structure (top → bottom):
+--   TitleBar  ("QuickRSS" + hamburger menu (left) + close button (right))
+--   article_list  ← VerticalGroup rebuilt on every page turn
+--   list_spacer   ← absorbs leftover pixels so footer stays at screen bottom
+--   footer        (prev chevron | "Page N of M" | next chevron)
+-- ─────────────────────────────────────────────────────────────────────────────
+local QuickRSSUI = InputContainer:extend{
+    name           = "quickrss_ui",
+    show_page      = 1,
+    articles       = {},     -- all articles (unfiltered)
+    filtered       = nil,    -- filtered subset, or nil when showing all
+    filter_feed    = nil,    -- name of the active feed filter, or nil for all
+    filter_unread  = false,  -- when true, show only unread articles
+    filter_saved   = false,  -- when true, show only saved articles
+    filter_today   = false, -- separate local-calendar-day view
+}
+
+function QuickRSSUI:init()
+    self.articles={}
+    self._thumb_pending={}
+    self._thumb_failed={}
+    self.filter_today = self.start_today == true
+    self._view_pages = {all=1,today=1}
+    local screen_w = Screen:getWidth()
+    local screen_h = Screen:getHeight()
+
+    -- Hardware buttons: Back closes, page-turn keys navigate pages.
+    -- Each key must be its own sequence entry — Key:match() requires ALL
+    -- keys in a single sequence to be pressed simultaneously.
+    self.key_events = {
+        Close    = { { "Back" }, doc = "close QuickRSS" },
+        NextPage = { { "RPgFwd" }, { "LPgFwd" }, doc = "next page" },
+        PrevPage = { { "RPgBack" }, { "LPgBack" }, doc = "prev page" },
+    }
+
+    -- Swipe left/right to flip pages
+    self.ges_events.Swipe = {
+        GestureRange:new{
+            ges   = "swipe",
+            range = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() },
+        },
+    }
+
+    -- ── Title bar ─────────────────────────────────────────────────────────────
+    self.title_bar = TitleBar:new{
+        width                  = screen_w,
+        title                  = self:_title(),
+        with_bottom_line       = true,
+        left_icon              = "appbar.menu",
+        left_icon_tap_callback = function() self:_openMenu() end,
+        close_callback         = function() self:onClose() end,
+        show_parent            = self,
+    }
+    local title_h = self.title_bar:getSize().h
+
+    -- ── Pagination footer ────────────────────────────────────────────────────
+    self.filter_button = Button:new{
+        text       = Icons.FILTER .. "  " .. (self.filter_today and "今日" or _("All Feeds")),
+        callback   = function() self:_openFilterDialog() end,
+        bordersize = 0,
+    }
+    self.prev_button = Button:new{
+        icon      = "chevron.left",
+        callback  = function() self:prevPage() end,
+        bordersize = 0,
+    }
+    self.next_button = Button:new{
+        icon      = "chevron.right",
+        callback  = function() self:nextPage() end,
+        bordersize = 0,
+    }
+    self.page_label = TextWidget:new{
+        text = _("Page – of –"),
+        face = Font:getFace("cfont", 16),
+    }
+
+    local btn_h = self.prev_button:getSize().h
+    local footer_h = btn_h + PAD * 2
+
+    -- Fixed-width center area so the label stays centred regardless of text length.
+    local max_label = TextWidget:new{
+        text = T(_("Page %1 of %2"), 999, 999),
+        face = Font:getFace("cfont", 16),
+    }
+    local label_area_w = max_label:getSize().w + PAD * 3
+    max_label:free()
+
+    self.page_nav = HorizontalGroup:new{
+        align = "center",
+        self.prev_button,
+        CenterContainer:new{
+            dimen = Geom:new{ w = label_area_w, h = btn_h },
+            self.page_label,
+        },
+        self.next_button,
+    }
+
+    -- Footer: filter button left-aligned, page nav right-aligned.
+    local filter_pad = PAD
+    local nav_w = self.page_nav:getSize().w
+    local filter_w = self.filter_button:getSize().w
+    local spacer_w = math.max(0, screen_w - filter_w - nav_w - filter_pad - PAD)
+    self.footer_group = HorizontalGroup:new{
+        align = "center",
+        HorizontalSpan:new{ width = filter_pad },
+        self.filter_button,
+        HorizontalSpan:new{ width = spacer_w },
+        self.page_nav,
+    }
+    local footer = CenterContainer:new{
+        dimen = Geom:new{ w = screen_w, h = footer_h },
+        self.footer_group,
+    }
+
+    -- ── Article list area ────────────────────────────────────────────────────
+    self.list_h         = screen_h - title_h - footer_h
+    self.items_per_page = math.max(1, math.floor((self.list_h+Size.line.thin) / (ITEM_HEIGHT+Size.line.thin)))
+    self.item_width     = screen_w
+
+    -- Spacer height is recalculated on every page turn in _populateItems() so
+    -- the footer is always flush with the screen bottom regardless of how many
+    -- items appear on the current page (the last page is often a partial page).
+    -- Initialise to a full-page height; _populateItems() will correct it.
+    self.list_spacer = VerticalSpan:new{ width = 0 }
+
+    -- Populated and cleared by _populateItems() on every page turn
+    self.article_list = VerticalGroup:new{ align = "left" }
+
+    -- ── Outer frame: white canvas covering the whole screen ──────────────────
+    self.outer_group = VerticalGroup:new{
+        align = "left",
+        self.title_bar,
+        self.article_list,
+        self.list_spacer,
+        footer,
+    }
+    self[1] = FrameContainer:new{
+        width     = screen_w,
+        height    = screen_h,
+        padding   = 0,
+        margin    = 0,
+        bordersize = 0,
+        background = require("ffi/blitbuffer").COLOR_WHITE,
+        self.outer_group,
+    }
+
+    -- Load from cache immediately (non-blocking).  If the cache is empty the
+    -- user will see a prompt to tap the refresh button.
+    self:_loadFromCache()
+end
+
+function QuickRSSUI:_title()
+    local title = Icons.FEEDS .. (self.filter_today and " 今日新闻" or " ReadRSS")
+    local st=self._refresh
+    if st then title=title.." · "..st.done.."/"..st.total end
+    return title
+end
+
+function QuickRSSUI:_updateTitle()
+    if self.title_bar and self.title_bar.setTitle then self.title_bar:setTitle(self:_title()) end
+end
+
+function QuickRSSUI:_switchView(today)
+    self._view_pages=self._view_pages or {all=1,today=1}
+    self._view_pages[self.filter_today and "today" or "all"]=self.show_page or 1
+    self.filter_today=today
+    self.show_page=self._view_pages[today and "today" or "all"] or 1
+    self:_updateTitle()
+    self:_updateFilterButton()
+    self:_applyFilter(true)
+end
+
+-- Load articles from the on-disk cache and display them immediately.
+-- Shows a prompt if the cache is empty.
+function QuickRSSUI:_loadFromCache()
+    local max_age = Config.getArticleSettings().max_cache_age_days
+    local articles = Cache.loadArticles(max_age)
+    self.articles=articles
+    self.filtered=nil
+    if #articles == 0 then
+        self:_showStatus(self.filter_today and "今日暂无新闻。\n打开菜单刷新新闻。" or _("No articles yet.\nOpen the menu to fetch."))
+    else
+        sortByDate(articles)
+        self.articles = articles
+        self:_applyFilter()
+    end
+end
+
+-- Background refresh. Keep the old list visible, never block the UI on HTTP.
+function QuickRSSUI:_stopRefresh()
+    if self._refresh then
+        Worker:cancel(self._refresh)
+        self._refresh=nil
+        if not self._closed then self:_updateTitle() end
+        Cache.saveArticles(self.articles)
+    end
+end
+
+function QuickRSSUI:_notify(message)
+    if self._closed then return end
+    local Notification=require("ui/widget/notification")
+    UIManager:show(Notification:new{text=message})
+end
+
+function QuickRSSUI:_fetch(retry_only)
+    if self._closed or self._refresh then return end
+    local feeds=retry_only and self._last_refresh and self._last_refresh.failed_feeds or Config.getFeeds()
+    local settings=Config.getArticleSettings()
+    if #feeds==0 then self:_notify("没有订阅源"); return end
+    local state={done=0, failed=0, total=#feeds, dirty=0, errors={},failed_feeds={},limited_hosts={}}
+    self._refresh=state
+    self:_updateTitle()
+    self._thumb_failed={}
+    if #self.articles==0 then self:_showStatus("后台加载中 0 / "..#feeds) end
+    local function launch()
+        if self._closed or self._refresh~=state or state.launched then return end
+        state.launched=true
+        for _, entry in ipairs(feeds) do
+            local feed={name=entry.name,url=entry.url}
+            local host=Network.host(feed.url:match("^https?://") and feed.url or ("https://"..feed.url))
+            local attempt=0
+            local function submit()
+            attempt=attempt+1
+            Worker:submit(state, 1, 18, function()
+                if host and state.limited_hosts[host] then return nil,"HTTP 429 · 同一服务器已限流，本轮跳过" end
+                if settings.custom_dns then pcall(function() require("modules/lib/dns").install() end) end
+                return Parser.fetchFeed(feed,settings.items_per_feed)
+            end,function(articles,err)
+                if self._closed or self._refresh~=state then return end
+                if not articles and type(err)=="string" and err:match("^HTTP 429") and host then state.limited_hosts[host]=true end
+                if not articles and attempt==1 and Network.retryable(err) then
+                    submit()
+                    return
+                end
+                state.done=state.done+1
+                if not self._reading and self.title_bar.setTitle and (state.done%3==0 or state.done==state.total) then
+                    self:_updateTitle()
+                end
+                if articles then
+                    Merge.feed(self.articles,articles,Cache.loadDismissed(),os.time())
+                    state.dirty=state.dirty+1
+                else
+                    state.failed=state.failed+1
+                    local detail=tostring(err)
+                    local low=detail:lower()
+                    if low:find("timed out",1,true) or low:find("timeout",1,true) then detail="网络超时 · "..detail
+                    elseif low:find("host not found",1,true) or low:find("name resolution",1,true) then detail="域名解析失败 · "..detail
+                    elseif low:find("certificate",1,true) or low:find("handshake",1,true) then detail="TLS 连接失败 · "..detail end
+                    state.errors[#state.errors+1]=feed.name..": "..detail
+                    state.failed_feeds[#state.failed_feeds+1]=feed
+                end
+                local finished=state.done==state.total
+                -- Repaint in batches, not on each network response: e-ink friendly.
+                if #self.articles==0 and not self._reading then
+                    self:_showStatus("后台加载中 "..state.done.." / "..state.total)
+                elseif state.dirty>0 and (state.dirty>=3 or finished or not state.first) then
+                    sortByDate(self.articles)
+                    Cache.saveArticles(self.articles)
+                    state.dirty=0
+                    state.first=true
+                    if not self._reading then self:_applyFilter(true) end
+                end
+                if finished then
+                    if not self._reading then Merge.prune(self.articles,settings.items_per_feed,settings.max_cache_age_days,os.time()) end
+                    self._refresh=nil
+                    self:_updateTitle()
+                    self._last_refresh=state
+                    Cache.saveArticles(self.articles)
+                    if #self.articles==0 and not self._reading then
+                        self:_showStatus("暂无文章，请检查订阅源。")
+                    elseif not self._reading then self:_applyFilter(true) end
+                    self:_notify("刷新完成 "..(state.total-state.failed).."/"..state.total.."，失败 "..state.failed.." 个源")
+                end
+            end)
+            end
+            submit()
+        end
+    end
+    local NetworkMgr=require("ui/network/manager")
+    if NetworkMgr:isConnected() then launch()
+    else
+        NetworkMgr:runWhenOnline(launch)
+        UIManager:scheduleIn(30,function()
+            if self._refresh==state and not state.launched and not self._closed then
+                self:_stopRefresh()
+                self:_applyFilter(true)
+                self:_notify("网络未连接，已保留缓存。连接 Wi-Fi 后可重新刷新。")
+            end
+        end)
+    end
+end
+
+function QuickRSSUI:_cancelThumbs()
+    if self._thumb_owner then Worker:cancel(self._thumb_owner) end
+    self._thumb_owner=nil
+    self._thumb_pending={}
+    self._thumb_signature=nil
+end
+
+function QuickRSSUI:_queueThumbnails(articles, first, last, settings)
+    if self._closed or self._reading then return end
+    if not settings.thumbnails_enabled then self:_cancelThumbs(); return end
+    local ids={}
+    for i=first,last do ids[#ids+1]=Merge.key(articles[i]) end
+    local signature=table.concat(ids,"\n")
+    if self._thumb_signature~=signature then
+        self:_cancelThumbs()
+        self._thumb_signature=signature
+    end
+    self._thumb_owner=self._thumb_owner or {}
+    self._thumb_pending=self._thumb_pending or {}
+    self._thumb_failed=self._thumb_failed or {}
+    for i=first,last do
+        local a=articles[i]
+        local url=a.image_url
+        if url and not a.image_path and not self._thumb_pending[url] and not self._thumb_failed[url] then
+            local owner=self._thumb_owner
+            self._thumb_pending[url]=true
+            Worker:submit(owner, 2, 12, function()
+                if settings.custom_dns then pcall(function() require("modules/lib/dns").install() end) end
+                return Images.downloadImage(url)
+            end,function(fname)
+                if self._closed or self._thumb_owner~=owner then return end
+                self._thumb_pending[url]=nil
+                if not fname then self._thumb_failed[url]=true end
+                for _, art in ipairs(self.articles) do
+                    if fname and art.image_url==url then art.image_path=Images.IMAGE_DIR.."/"..fname end
+                end
+                -- Combine several thumbnail results into a single screen update.
+                if not self._thumb_repaint then
+                    self._thumb_repaint=true
+                    UIManager:scheduleIn(0.6,function()
+                        self._thumb_repaint=false
+                        if not self._closed and not self._reading then
+                            Cache.saveArticles(self.articles)
+                            self:_populateItems()
+                        end
+                    end)
+                end
+            end)
+        end
+    end
+end
+
+-- Show a centred status message (used for "Loading…" and error states).
+-- Also disables the footer buttons since there are no pages to navigate.
+function QuickRSSUI:_showStatus(message)
+    self.pages=1
+    self.article_list:clear()
+    self.article_list:resetLayout()
+
+    -- Use the full list area height so the placeholder is centred in the
+    -- available space and the footer remains at the bottom of the screen.
+    self.list_spacer.width = 0
+    table.insert(self.article_list, CenterContainer:new{
+        dimen = Geom:new{
+            w = self.item_width,
+            h = self.list_h,
+        },
+        TextBoxWidget:new{
+            text      = message,
+            face      = Font:getFace("cfont", 18),
+            width     = self.item_width - Size.padding.large * 2,
+            alignment = "center",
+        },
+    })
+
+    self.page_label:setText("–")
+    self.footer_group:resetLayout()
+    self.prev_button:enableDisable(false)
+    self.next_button:enableDisable(false)
+
+    self.outer_group:resetLayout()
+
+    UIManager:setDirty(self, function()
+        return "ui", self.dimen
+    end)
+end
+
+-- Show the hamburger dropdown menu.
+function QuickRSSUI:_openMenu()
+    local dialog
+    dialog = ButtonDialog:new{
+        buttons = {
+            {
+                {text=(self.filter_today and "✓ " or "").."今日新闻",callback=function() UIManager:close(dialog);self:_switchView(true) end},
+                {text=(not self.filter_today and "✓ " or "").."全部新闻",callback=function() UIManager:close(dialog);self:_switchView(false) end},
+            },
+            {{ text = self._refresh and ("停止刷新 ("..self._refresh.done.."/"..self._refresh.total..")")
+                or (Icons.FETCH .. "  " .. _("Fetch Articles")), callback = function()
+                UIManager:close(dialog)
+                if self._refresh then
+                    self:_stopRefresh()
+                    self:_applyFilter(true)
+                    self:_notify("已停止，已加载文章保留")
+                else
+                    UIManager:nextTick(function() self:_fetch() end)
+                end
+            end }},
+            {{ text = "刷新结果", callback = function()
+                UIManager:close(dialog)
+                local st=self._refresh or self._last_refresh
+                local msg=st and ("完成 "..st.done.."/"..st.total.."，失败 "..st.failed) or "尚未刷新"
+                if st and #st.errors>0 then msg=msg.."\n"..table.concat(st.errors,"\n") end
+                local TextViewer=require("ui/widget/textviewer")
+                UIManager:show(TextViewer:new{title="ReadRSS 刷新结果",text=msg})
+            end }},
+            {{ text = "只重试失败的源", callback = function()
+                UIManager:close(dialog)
+                if self._refresh then self:_notify("当前正在刷新")
+                elseif self._last_refresh and #self._last_refresh.failed_feeds>0 then
+                    UIManager:nextTick(function() self:_fetch(true) end)
+                else self:_notify("没有需要重试的源") end
+            end }},
+            {{ text = "RSSHub 订阅中心", callback = function()
+                UIManager:close(dialog)
+                self:_openCatalog()
+            end }},
+            -- Config actions: two buttons side by side
+            {
+                { text = Icons.FEEDS    .. "  " .. _("Feeds"),    callback = function()
+                    UIManager:close(dialog)
+                    self:_openFeedList()
+                end },
+                { text = Icons.SETTINGS .. "  " .. _("Settings"), callback = function()
+                    UIManager:close(dialog)
+                    self:_openSettings()
+                end },
+            },
+            -- Destructive actions side by side
+            {
+                { text = Icons.CLEAR .. "  " .. _("Delete Read"), callback = function()
+                    UIManager:close(dialog)
+                    self:_clearReadArticles()
+                end },
+                { text = Icons.CLEAR .. "  " .. _("Delete Saved"), callback = function()
+                    UIManager:close(dialog)
+                    self:_deleteSavedArticles()
+                end },
+            },
+            {{ text = Icons.CLEAR .. "  " .. _("Delete All Cache"), callback = function()
+                UIManager:close(dialog)
+                self:_clearCache()
+            end }},
+            {{ text = Icons.INFO .. "  " .. _("About"), callback = function()
+                UIManager:close(dialog)
+                self:_openAbout()
+            end }},
+        },
+    }
+    UIManager:show(dialog)
+end
+
+-- Ask for confirmation, then wipe the article cache and images.
+function QuickRSSUI:_clearCache()
+    local ConfirmBox = require("ui/widget/confirmbox")
+    UIManager:show(ConfirmBox:new{
+        text = _("Clear all cached articles and images?"),
+        ok_text = _("Clear"),
+        ok_callback = function()
+            self:_stopRefresh()
+            self:_cancelThumbs()
+            local saved = Cache.clearCache()
+            self.articles      = saved
+            self.filtered      = nil
+            self.filter_feed   = nil
+            self.filter_unread = false
+            self.filter_saved  = false
+            self.show_page     = 1
+            self:_updateFilterButton()
+            if #saved > 0 then
+                self:_applyFilter()
+            else
+                self:_showStatus(_("Cache cleared.\nOpen the menu to fetch."))
+            end
+        end,
+    })
+end
+
+-- Remove all read articles from the cache and remember their links so
+-- they don't reappear on future fetches.
+function QuickRSSUI:_clearReadArticles()
+    local read_count = 0
+    for _, art in ipairs(self.articles) do
+        if art.read and not art.saved then read_count = read_count + 1 end
+    end
+    if read_count == 0 then
+        UIManager:show(InfoMessage:new{
+            text = _("No read articles to clear."),
+        })
+        return
+    end
+
+    local ConfirmBox = require("ui/widget/confirmbox")
+    UIManager:show(ConfirmBox:new{
+        text = T(_("Clear %1 read article(s)?\nThey won't reappear on future fetches."), read_count),
+        ok_text = _("Clear"),
+        ok_callback = function()
+            -- Add read article links to the dismissed set (skip saved articles)
+            self:_stopRefresh()
+            self:_cancelThumbs()
+            local dismissed = Cache.loadDismissed()
+            local kept = {}
+            for _, art in ipairs(self.articles) do
+                if art.read and not art.saved and art.link then
+                    dismissed[art.link] = true
+                else
+                    table.insert(kept, art)
+                end
+            end
+            Cache.saveDismissed(dismissed)
+            self.articles = kept
+            Cache.saveArticles(self.articles)
+            Cache.cleanOrphanedImages(self.articles)
+            self:_applyFilter()
+        end,
+    })
+end
+
+-- Remove all saved articles from the cache.
+function QuickRSSUI:_deleteSavedArticles()
+    local saved_count = 0
+    for _, art in ipairs(self.articles) do
+        if art.saved then saved_count = saved_count + 1 end
+    end
+    if saved_count == 0 then
+        UIManager:show(InfoMessage:new{
+            text = _("No saved articles to delete."),
+        })
+        return
+    end
+
+    local ConfirmBox = require("ui/widget/confirmbox")
+    UIManager:show(ConfirmBox:new{
+        text = T(_("Delete %1 saved article(s)?"), saved_count),
+        ok_text = _("Delete"),
+        ok_callback = function()
+            self:_stopRefresh()
+            self:_cancelThumbs()
+            local kept = {}
+            for _, art in ipairs(self.articles) do
+                if art.saved then
+                else
+                    table.insert(kept, art)
+                end
+            end
+            self.articles = kept
+            Cache.saveArticles(self.articles)
+            Cache.cleanOrphanedImages(self.articles)
+            self.filter_saved = false
+            self:_updateFilterButton()
+            self:_applyFilter()
+        end,
+    })
+end
+
+-- Open the settings popup.  When it closes, re-render the feed list so
+-- toggling images takes effect immediately without a re-fetch.
+function QuickRSSUI:_openSettings()
+    local SettingsUI = require("modules/ui/settings")
+    UIManager:show(SettingsUI:new{
+        on_close = function()
+            if #self.articles > 0 then
+                self:_populateItems()
+            end
+        end,
+    })
+end
+
+function QuickRSSUI:_openCatalog()
+    local CatalogUI=require("modules/ui/catalog_ui")
+    CatalogUI.open(function() self:_stopRefresh();self:_cancelThumbs();self:_loadFromCache() end)
+end
+
+-- Open the feed management popup.
+function QuickRSSUI:_openFeedList()
+    local FeedListUI = require("modules/ui/feed_list")
+    UIManager:show(FeedListUI:new{
+        reload_callback = function() self:_stopRefresh(); self:_cancelThumbs(); self:_loadFromCache() end,
+    })
+end
+
+-- Show a brief about dialog.
+function QuickRSSUI:_openAbout()
+    UIManager:show(InfoMessage:new{
+        text = "ReadRSS v1.0.0\n"
+            .. "by qewer33 · 奔奔优化版\n\n"
+            .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
+            .. "订阅文件：koreader/quickrss/feeds.opml。\n"
+            .. "替换插件时请保留 quickrss 数据目录。",
+    })
+end
+
+-- Apply the current feed + unread filters and rebuild the displayed list.
+function QuickRSSUI:_applyFilter(keep_page)
+    local list = {}
+    for _,art in ipairs(self.articles) do
+        if Content.readable(art) then list[#list+1]=art end
+    end
+    if #list==#self.articles then list=self.articles end
+    if self.filter_today then
+        local today,now={},os.time()
+        self._today_day=os.date("%Y-%m-%d",now)
+        for _,art in ipairs(list) do
+            if Date.isToday(art.date,now) then today[#today+1]=art end
+        end
+        list=today
+    end
+    if self.filter_feed then
+        local by_feed = {}
+        for _, art in ipairs(list) do
+            if art.source == self.filter_feed then
+                table.insert(by_feed, art)
+            end
+        end
+        list = by_feed
+    end
+    if self.filter_unread then
+        local unread = {}
+        for _, art in ipairs(list) do
+            if not art.read then
+                table.insert(unread, art)
+            end
+        end
+        list = unread
+    end
+    if self.filter_saved then
+        local saved = {}
+        for _, art in ipairs(list) do
+            if art.saved then
+                table.insert(saved, art)
+            end
+        end
+        list = saved
+    end
+    self.filtered = (list ~= self.articles) and list or nil
+    if not keep_page then
+        self.show_page = 1
+    end
+    self:_populateItems()
+end
+
+-- Open a dialog to pick feed filter and unread toggle.
+function QuickRSSUI:_openFilterDialog()
+    -- Collect unique feed names from articles
+    local seen = {}
+    local feed_names = {}
+    for _, art in ipairs(self.articles) do
+        if art.source and not seen[art.source] then
+            seen[art.source] = true
+            table.insert(feed_names, art.source)
+        end
+    end
+    table.sort(feed_names)
+
+    local check = "\u{f00c}  "  -- NerdFont check mark prefix
+    local dialog
+    local buttons = {
+        {
+            {text=(self.filter_today and check or "").."今日",callback=function() UIManager:close(dialog);self:_switchView(true) end},
+            {text=(not self.filter_today and check or "").."全部",callback=function() UIManager:close(dialog);self:_switchView(false) end},
+        },
+        -- Unread toggle
+        {{ text = Icons.BOOK .. "  " .. (self.filter_unread
+                and _("Showing Unread Only")
+                or  _("Show Unread Only")),
+           callback = function()
+               UIManager:close(dialog)
+               self.filter_unread = not self.filter_unread
+               self:_updateFilterButton()
+               self:_applyFilter()
+           end
+        }},
+        -- Saved toggle
+        {{ text = Icons.SAVE .. "  " .. (self.filter_saved
+                and _("Showing Saved Only")
+                or  _("Show Saved Only")),
+           callback = function()
+               UIManager:close(dialog)
+               self.filter_saved = not self.filter_saved
+               self:_updateFilterButton()
+               self:_applyFilter()
+           end
+        }},
+        -- All Feeds
+        {{ text = (self.filter_feed == nil and check or "") .. _("All Feeds"),
+           callback = function()
+               UIManager:close(dialog)
+               self.filter_feed = nil
+               self:_updateFilterButton()
+               self:_applyFilter()
+           end
+        }},
+    }
+    for _, name in ipairs(feed_names) do
+        table.insert(buttons, {
+            { text = (self.filter_feed == name and check or "") .. name,
+              callback = function()
+                  UIManager:close(dialog)
+                  self.filter_feed = name
+                  self:_updateFilterButton()
+                  self:_applyFilter()
+              end
+            }
+        })
+    end
+
+    dialog = ButtonDialog:new{
+        title = _("Filter Articles"),
+        title_align = "center",
+        buttons = buttons,
+    }
+    UIManager:show(dialog)
+end
+
+-- Update the filter button text to reflect current feed + unread state.
+function QuickRSSUI:_updateFilterButton()
+    local label = Icons.FILTER .. "  "
+    if self.filter_feed then
+        label = label .. (self.filter_today and "今日·单源" or "单个订阅源")
+    else
+        label = label .. (self.filter_today and "今日" or _("All Feeds"))
+    end
+    local filters = {}
+    if self.filter_unread then table.insert(filters, _("Unread")) end
+    if self.filter_saved  then table.insert(filters, _("Saved"))  end
+    if #filters > 0 then
+        label = label .. " (" .. table.concat(filters, ", ") .. ")"
+    end
+    self.filter_button:setText(label)
+    self:_rebuildFooter()
+end
+
+-- Rebuild footer layout after filter button text changes.
+function QuickRSSUI:_rebuildFooter()
+    local screen_w = Screen:getWidth()
+    local filter_pad = PAD
+    local nav_w = self.page_nav:getSize().w
+    local filter_w = self.filter_button:getSize().w
+    local spacer_w = math.max(0, screen_w - filter_w - nav_w - filter_pad - PAD)
+
+    self.footer_group:clear()
+    self.footer_group:resetLayout()
+    table.insert(self.footer_group, HorizontalSpan:new{ width = filter_pad })
+    table.insert(self.footer_group, self.filter_button)
+    table.insert(self.footer_group, HorizontalSpan:new{ width = spacer_w })
+    table.insert(self.footer_group, self.page_nav)
+end
+
+-- Long-press context menu for a single article.
+function QuickRSSUI:_showArticleMenu(article)
+    local ArticleMenu = require("modules/ui/article_menu")
+    ArticleMenu.show(article, self.articles, function()
+        self:_applyFilter(true)
+    end)
+end
+
+-- Rebuild article_list for the current page and request a display refresh.
+function QuickRSSUI:_populateItems()
+    if self.filter_today and self._today_day~=os.date("%Y-%m-%d") then
+        self:_applyFilter()
+        return
+    end
+    local articles = self.filtered or self.articles
+    local total    = #articles
+
+    self.pages     = math.max(1, math.ceil(total / self.items_per_page))
+    self.show_page = math.min(self.show_page, self.pages)
+    if total == 0 then
+        self:_cancelThumbs()
+        self:_showStatus(self.filter_today and "今日暂无符合条件的新闻。\n可刷新或切换全部新闻。" or "暂无符合条件的新闻。")
+        return
+    end
+
+    -- Clear stale widgets and invalidate the cached layout size
+    self.article_list:clear()
+    self.article_list:resetLayout()
+
+    local start_idx   = (self.show_page - 1) * self.items_per_page + 1
+    local end_idx     = math.min(start_idx + self.items_per_page - 1, total)
+    local page_count  = end_idx - start_idx + 1
+    local sep_h       = Size.line.thin
+    local content_h   = page_count * ITEM_HEIGHT
+                      + math.max(0, page_count - 1) * sep_h
+    local full_h = self.items_per_page*ITEM_HEIGHT + math.max(0,self.items_per_page-1)*sep_h
+    local gap = self.items_per_page>1 and math.floor(math.max(0,self.list_h-full_h)/(self.items_per_page-1)) or 0
+    local extra_px = math.max(0,self.list_h-content_h-gap*math.max(0,page_count-1))
+    self.list_spacer.width = extra_px
+
+    local art_settings = require("modules/data/config").getArticleSettings()
+    for i = start_idx, end_idx do
+        local art=articles[i]
+        if art.image_path and lfs.attributes(art.image_path,"mode")~="file" then art.image_path=nil end
+        if art_settings.thumbnails_enabled and art.image_url then
+            local cached=Images.getCachedImage(art.image_url)
+            if cached then art.image_path=Images.IMAGE_DIR.."/"..cached end
+        end
+        local item = ArticleItem:new{
+            width        = self.item_width,
+            height       = ITEM_HEIGHT,
+            article      = articles[i],
+            art_settings = art_settings,
+            thumb_pending = art_settings.thumbnails_enabled and art.image_url and not art.image_path and not self._thumb_failed[art.image_url],
+            -- Tap opens the article in the HTML reader.
+            callback = function(article)
+                if self._reading then return end
+                self._reading=true
+                self:_cancelThumbs()
+                local snapshot={}
+                for j, a in ipairs(articles) do snapshot[j]=a end
+                article.read=true
+                Cache.saveArticles(self.articles)
+                UIManager:nextTick(function()
+                    if self._closed then return end
+                    local ArticleReader=require("modules/ui/article_reader")
+                    UIManager:show(ArticleReader:new{
+                        article=article, articles=snapshot, article_index=i,
+                        all_articles=self.articles,
+                        on_close=function()
+                            self._reading=false
+                            local settings=Config.getArticleSettings()
+                            if not self._refresh then Merge.prune(self.articles,settings.items_per_feed,settings.max_cache_age_days,os.time()) end
+                            Cache.saveArticles(self.articles)
+                            self:_applyFilter(true)
+                        end,
+                    })
+                end)
+            end,
+            hold_callback = function(article)
+                self:_showArticleMenu(article)
+            end,
+        }
+        table.insert(self.article_list, item)
+
+        -- Dynamic-height separator between rows (omitted after the last item)
+        if i < end_idx then
+            local pad_top    = math.floor(gap / 2)
+            local pad_bottom = gap - pad_top
+            if pad_top > 0 then
+                table.insert(self.article_list, VerticalSpan:new{ width = pad_top })
+            end
+            table.insert(self.article_list, LineWidget:new{
+                background = require("ffi/blitbuffer").COLOR_LIGHT_GRAY,
+                dimen      = Geom:new{ w = self.item_width, h = sep_h },
+                style      = "solid",
+            })
+            if pad_bottom > 0 then
+                table.insert(self.article_list, VerticalSpan:new{ width = pad_bottom })
+            end
+        end
+    end
+
+    self:_queueThumbnails(articles,start_idx,end_idx,art_settings)
+
+    -- Update footer controls
+    self.page_label:setText(T(_("Page %1 of %2"), self.show_page, self.pages))
+    self.footer_group:resetLayout()
+    self.prev_button:enableDisable(self.show_page > 1)
+    self.next_button:enableDisable(self.show_page < self.pages)
+
+    self.outer_group:resetLayout()
+
+    -- Full e-ink flash every 3 page turns to clear ghosting; fast partial
+    -- update ("ui") on the others for snappy navigation.
+    self._page_turn_count = (self._page_turn_count or 0) + 1
+    local refresh_mode = (not self._refresh and self._page_turn_count % 3 == 0) and "full" or "ui"
+    UIManager:setDirty(self, function()
+        return refresh_mode, self.dimen
+    end)
+end
+
+function QuickRSSUI:nextPage()
+    if self.show_page < self.pages then
+        self.show_page = self.show_page + 1
+        self:_populateItems()
+    end
+end
+
+function QuickRSSUI:prevPage()
+    if self.show_page > 1 then
+        self.show_page = self.show_page - 1
+        self:_populateItems()
+    end
+end
+
+function QuickRSSUI:onSwipe(_, ges_ev)
+    if ges_ev.direction == "west" then
+        self:nextPage()
+        return true
+    elseif ges_ev.direction == "east" then
+        self:prevPage()
+        return true
+    elseif ges_ev.direction == "northeast"
+        or ges_ev.direction == "northwest"
+        or ges_ev.direction == "southeast"
+        or ges_ev.direction == "southwest" then
+        UIManager:setDirty(nil, "full", nil, true)
+        return false
+    end
+end
+
+function QuickRSSUI:onNextPage()
+    self:nextPage()
+    return true
+end
+
+function QuickRSSUI:onPrevPage()
+    self:prevPage()
+    return true
+end
+
+function QuickRSSUI:onClose()
+    self._closed = true
+    self:_stopRefresh()
+    self:_cancelThumbs()
+    Cache.saveArticles(self.articles)
+    UIManager:close(self)
+end
+
+return QuickRSSUI

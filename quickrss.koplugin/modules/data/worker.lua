@@ -1,0 +1,117 @@
+-- Background queue for QuickRSS. Only the parent process touches the UI/cache.
+-- Output is a bounded serialized file, not a pipe that can block the UI.
+local ffiutil = require("ffi/util")
+local UIManager = require("ui/uimanager")
+local DataStorage = require("datastorage")
+local lfs = require("libs/libkoreader-lfs")
+local buffer = require("string.buffer")
+local logger = require("logger")
+local dir = DataStorage:getDataDir() .. "/quickrss/workers"
+lfs.mkdir(dir)
+local Worker = { pending = {}, running = {}, seq = 0, max = 3 }
+local session = tostring(os.time()) .. "-" .. tostring({}):gsub("[^%w]", "")
+local function clean(job)
+    os.remove(job.path)
+    os.remove(job.path .. ".tmp")
+end
+local function result(job)
+    local f = io.open(job.path, "rb")
+    if not f then return nil, "Worker returned no result" end
+    local data = f:read(16 * 1024 * 1024 + 1)
+    f:close()
+    if not data or #data > 16 * 1024 * 1024 then return nil, "Result too large" end
+    local ok, out = pcall(buffer.decode, data)
+    if not ok or type(out) ~= "table" then return nil, "Invalid worker result" end
+    if out.ok then return out.value, out.err end
+    return nil, out.err or "Worker failed"
+end
+local function notify(job, value, err)
+    if job.cancelled then return end
+    local ok, why = pcall(job.callback, value, err)
+    if not ok then logger.warn("QuickRSS worker callback:", why) end
+end
+function Worker:_schedule()
+    if self.scheduled or (#self.pending == 0 and #self.running == 0) then return end
+    self.scheduled = true
+    UIManager:scheduleIn(0.25, function()
+        self.scheduled = false
+        self:_poll()
+    end)
+end
+function Worker:_start(job)
+    clean(job)
+    local ok, pid = pcall(ffiutil.runInSubProcess, function()
+        local good, value, err = pcall(job.task)
+        local out = good and {ok=true, value=value, err=err} or {ok=false, err=tostring(value)}
+        local enc_ok, bytes = pcall(buffer.encode, out)
+        if enc_ok and #bytes <= 16 * 1024 * 1024 then
+            local f = io.open(job.path .. ".tmp", "wb")
+            if f then
+                local wrote = f:write(bytes)
+                f:close()
+                if wrote then os.rename(job.path .. ".tmp", job.path) end
+            end
+        end
+    end)
+    if not ok or not pid or pid <= 0 then
+        clean(job)
+        notify(job, nil, "Could not start background worker")
+        return
+    end
+    job.pid = pid
+    job.started = os.time()
+    table.insert(self.running, job)
+end
+function Worker:_poll()
+    for i = #self.running, 1, -1 do
+        local job = self.running[i]
+        if ffiutil.isSubProcessDone(job.pid) then
+            table.remove(self.running, i)
+            local value, err
+            if job.timed_out then err = "Request timed out"
+            elseif not job.cancelled then value, err = result(job) end
+            clean(job)
+            notify(job, value, err)
+        elseif not job.cancelled and not job.timed_out and os.time() - job.started >= job.timeout then
+            job.timed_out = true
+            ffiutil.terminateSubProcess(job.pid)
+        end
+    end
+    while #self.running < self.max and #self.pending > 0 do
+        local index = 1
+        for i = 2, #self.pending do
+            if self.pending[i].priority > self.pending[index].priority then index = i end
+        end
+        self:_start(table.remove(self.pending, index))
+    end
+    if #self.pending == 0 and #self.running == 0 and self.awake then
+        self.awake = false
+        UIManager:allowStandby()
+    end
+    self:_schedule()
+end
+function Worker:submit(owner, priority, timeout, task, callback)
+    self.seq = self.seq + 1
+    table.insert(self.pending, {
+        owner=owner, priority=priority, timeout=timeout, task=task, callback=callback,
+        path=dir .. "/" .. session .. "-" .. self.seq .. ".bin",
+    })
+    if not self.awake then
+        self.awake = true
+        UIManager:preventStandby()
+    end
+    self:_schedule()
+end
+function Worker:cancel(owner)
+    for i = #self.pending, 1, -1 do
+        if self.pending[i].owner == owner then table.remove(self.pending,i) end
+    end
+    for _, job in ipairs(self.running) do
+        if job.owner == owner and not job.cancelled then
+            job.cancelled = true
+            ffiutil.terminateSubProcess(job.pid)
+        end
+    end
+    self:_schedule()
+end
+return Worker
