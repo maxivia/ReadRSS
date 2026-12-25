@@ -36,6 +36,7 @@ local TextWidget       = require("ui/widget/textwidget")
 local TextMeasure      = require("readrss/ui/text_measure")
 local Pagination       = require("readrss/ui/pagination")
 local Typeset          = require("readrss/ui/typeset")
+local TableLayout      = require("readrss/ui/table_layout")
 local Content          = require("readrss/data/content")
 local Translator       = require("ui/translator")
 local UIManager        = require("ui/uimanager")
@@ -123,6 +124,11 @@ body {
 p                    { margin: 0.6em 0; }
 .rr-cjk-gap          { font-size: 0.1pt; }
 .rr-fixed-gap        { white-space: pre; }
+.rr-table, .rr-table-row, .rr-table-field, .rr-table-caption { text-align: left; }
+.rr-table            { margin: 0.8em 0; }
+.rr-table-row        { border-bottom: 1px solid #999999; margin: 0.4em 0; padding: 0.35em 0; }
+.rr-table-field      { margin: 0.16em 0; }
+.rr-table-caption, .rr-table-heading { font-weight: bold; }
 h1.article-title     { font-size: %.1fpt; line-height: 1.25; }
 h1, h2, h3, h4, h5  { font-weight: bold; margin: 0.8em 0 0.3em; }
 img                  { min-width: 40%% !important; max-width: 100%% !important; height: auto !important; display: block !important; margin: 0.5em auto !important; }
@@ -444,6 +450,7 @@ function ArticleReader:_buildHtml()
 
     body=Content.cleanHtml(body)
     body=Typeset.justify(body)
+    body=TableLayout.reflow(body)
     self.html = '<div class="content">\n'
         .. table.concat(content_parts, "\n") .. "\n"
         .. body

@@ -61,7 +61,7 @@ local function textRun(s,budget)
     return table.concat(out),budget
 end
 
-local skip={pre=true,code=true,script=true,style=true,a=true,kbd=true,samp=true,textarea=true,svg=true,math=true}
+local skip={table=true,pre=true,code=true,script=true,style=true,a=true,kbd=true,samp=true,textarea=true,svg=true,math=true}
 local function tagEnd(s,i)
     if s:sub(i,i+3)=="<!--" then
         local j=s:find("-->",i+4,true);return j and j+2
