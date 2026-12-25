@@ -2,6 +2,8 @@
 
 面向 KOReader 与电子墨水屏的中文 RSS 阅读器，基于 [QuickRSS](https://github.com/qewer33/quickrss.koplugin) 的 MIT 开源代码独立优化。非原项目、KOReader 或 RSSHub 官方产品。
 
+> **正文崩溃测试版：** [v1.0.3-test.1（预发行）](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.3-test.1)，用于定位文石等 Android 设备点开正文时的闪退；[诊断、安装和回退说明](https://github.com/maxivia/ReadRSS/blob/v1.0.3-test.1/README.md)。Storefront 正式版仍为 v1.0.2，测试版不视为正式修复。
+
 ## v1.0.2 独立数据与内存优化
 
 - 程序目录 `plugins/readrss.koplugin`，数据目录 `koreader/readrss/`，不会自动读取、移动或覆盖 `quickrss/`。
