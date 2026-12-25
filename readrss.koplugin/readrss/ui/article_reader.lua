@@ -143,8 +143,14 @@ local ArticleReader = InputContainer:extend{
     on_close      = nil,   -- callback when user exits the reader (not on navigate)
 }
 
+local function stage(label)
+    Diagnostic.stage("reader: "..label.."; "..Memory.describe())
+end
+
 function ArticleReader:init()
+    stage("constructor begin")
     if Cache.hydrate then self._body_unavailable=not Cache.hydrate(self.article) and self.article._body_ref~=nil end
+    stage("body hydrated: html="..#(self.article.content or "").." text="..#(self.article.full_text or "").." unavailable="..tostring(self._body_unavailable))
     local screen_w = Screen:getWidth()
     local screen_h = Screen:getHeight()
 
@@ -173,6 +179,7 @@ function ArticleReader:init()
     }
 
     self.prefs = Config.getReaderSettings()
+    stage("reader preferences loaded; custom font="..tostring(self.prefs.font_file~="" and self.prefs.font_file~=nil))
 
     local title_bar = TitleBar:new{
         width                  = screen_w,
@@ -185,6 +192,7 @@ function ArticleReader:init()
         show_parent            = self,
     }
     local title_h = title_bar:getSize().h
+    stage("header ready")
 
     -- Keep the blank title-bar center tappable to show article actions.
     -- The complete title appears only in the article body.
@@ -251,8 +259,11 @@ function ArticleReader:init()
             navButton(next_art,false,screen_w-half_w,self.article_index+1)},
     }
     footer_h=nav_footer_widget:getSize().h
+    stage("footer ready")
 
+    stage("HTML generation begin")
     self:_buildHtml()
+    stage("HTML generated: bytes="..#self.html)
     self.scroll_w = screen_w
     self.scroll_h = screen_h - title_h - footer_h
 
@@ -261,6 +272,7 @@ function ArticleReader:init()
     -- replace the scroll widget regardless of what precedes it.
     self.layout_group = VerticalGroup:new{ align = "left", title_bar }
     self.scroll_idx = #self.layout_group + 1
+    stage("native HTML widget begin")
     table.insert(self.layout_group, ScrollHtmlWidget:new{
         html_body               = self.html,
         css                     = makeCSS(self.prefs),
@@ -273,6 +285,7 @@ function ArticleReader:init()
             self:_onLinkTapped(link)
         end,
     })
+    stage("native HTML widget ready")
     if nav_footer_widget then
         table.insert(self.layout_group, nav_footer_widget)
     end
@@ -286,6 +299,7 @@ function ArticleReader:init()
         background = Blitbuffer.COLOR_WHITE,
         self.layout_group,
     }
+    stage("constructor ready")
 end
 
 function ArticleReader:_buildHtml()
@@ -455,6 +469,7 @@ function ArticleReader:onTapTitle()
 end
 
 function ArticleReader:_applyPrefs(prefs)
+    stage("reflow begin")
     self.prefs = prefs
     local old=self.layout_group[self.scroll_idx]
     local ratio=old and old.getCurrentRatio and old:getCurrentRatio() or 0
@@ -463,6 +478,7 @@ function ArticleReader:_applyPrefs(prefs)
     if old and old.free then old:free() end
     self.layout_group[self.scroll_idx]=nil
     Memory.collect()
+    stage("old HTML widget released")
     local function create(html)
         return ScrollHtmlWidget:new{
         html_body               = html,
@@ -483,6 +499,7 @@ function ArticleReader:_applyPrefs(prefs)
         Memory.collect()
         replacement=create(self.html:gsub("<[Ii][Mm][Gg][^>]*>",""))
     end
+    stage("reflow native widget ready")
     self.layout_group[self.scroll_idx]=replacement
     self.layout_group:resetLayout()
     local current=self.layout_group[self.scroll_idx]
@@ -615,10 +632,12 @@ end
 
 -- Trigger a full e-ink flash on first display to clear ghosting.
 function ArticleReader:onShow()
+    stage("onShow begin")
     UIManager:setDirty(self,function() return "full",self.dimen end)
     if self._load_started then return end
     self._load_started=true
     self:_loadAssets(false)
+    stage("onShow complete")
 end
 
 function ArticleReader:_loadAssets(force)
@@ -627,6 +646,7 @@ function ArticleReader:_loadAssets(force)
         return
     end
     local settings=Config.getArticleSettings()
+    stage("assets requested; images="..tostring(settings.article_images_enabled).." fulltext="..tostring(settings.fulltext_enabled))
     if not force and not settings.fulltext_enabled and not settings.article_images_enabled then return end
     local NetworkMgr=require("ui/network/manager")
     if not NetworkMgr:isConnected() then
@@ -637,6 +657,7 @@ function ArticleReader:_loadAssets(force)
     local article=self.article
     local input={}
     for k,v in pairs(article) do input[k]=v end
+    stage("asset worker queued")
     Worker:submit(self,3,45,function()
         if settings.custom_dns then pcall(function() require("readrss/lib/dns").install() end) end
         local a=Parser.enrichArticle(input,settings,force)
@@ -650,6 +671,7 @@ function ArticleReader:_loadAssets(force)
         return a
     end,function(a)
         if self._reader_closed then return end
+        stage("asset worker returned; result="..tostring(a~=nil))
         if force then UIManager:show(Notification:new{text=a and a._qr_enriched and "已获取更完整的正文" or "未获取到更完整的正文，保留原内容"}) end
         if not a then return end
         local body_changed=a.content~=article.content or a.full_text~=article.full_text
@@ -659,7 +681,7 @@ function ArticleReader:_loadAssets(force)
             if a[field]~=nil then article[field]=a[field] end
         end
         Cache.saveArticles(self.all_articles or self.articles or {article})
-        if changed then self:_buildHtml();self:_applyPrefs(self.prefs) end
+        if changed then stage("asset reflow begin");self:_buildHtml();self:_applyPrefs(self.prefs);stage("asset reflow complete") end
     end)
 end
 

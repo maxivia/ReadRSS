@@ -671,7 +671,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.2\n"
+        text = "ReadRSS v1.0.3-test.1\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"
@@ -906,21 +906,37 @@ function QuickRSSUI:_populateItems()
                 local snapshot={}
                 for j, a in ipairs(articles) do snapshot[j]=a end
                 article.read=true
+                Diagnostic.stage("article tapped; "..Memory.describe())
                 Cache.saveArticles(self.articles)
+                Diagnostic.stage("article read state saved")
                 UIManager:nextTick(function()
                     if self._closed then return end
-                    local ArticleReader=require("readrss/ui/article_reader")
-                    UIManager:show(ArticleReader:new{
-                        article=article, articles=snapshot, article_index=i,
-                        all_articles=self.articles,
-                        on_close=function()
-                            self._reading=false
-                            local settings=Config.getArticleSettings()
-                            if not self._refresh then Merge.prune(self.articles,settings.items_per_feed,settings.max_cache_age_days,os.time()) end
-                            Cache.saveArticles(self.articles)
-                            self:_applyFilter(true)
-                        end,
-                    })
+                    local ok, err=xpcall(function()
+                        Diagnostic.stage("reader module loading")
+                        local ArticleReader=require("readrss/ui/article_reader")
+                        Diagnostic.stage("reader module loaded")
+                        local reader=ArticleReader:new{
+                            article=article, articles=snapshot, article_index=i,
+                            all_articles=self.articles,
+                            on_close=function()
+                                self._reading=false
+                                local settings=Config.getArticleSettings()
+                                if not self._refresh then Merge.prune(self.articles,settings.items_per_feed,settings.max_cache_age_days,os.time()) end
+                                Cache.saveArticles(self.articles)
+                                self:_applyFilter(true)
+                            end,
+                        }
+                        Diagnostic.stage("reader UI show begin")
+                        UIManager:show(reader)
+                        Diagnostic.stage("reader UI show returned; "..Memory.describe())
+                    end,Diagnostic.trace)
+                    if not ok then
+                        self._reading=false
+                        Cache.releaseBody(article)
+                        Diagnostic.stage("reader Lua error: "..tostring(err):sub(1,3000))
+                        Memory.collect()
+                        self:_notify("正文打开失败，已保留缓存。请查看 readrss-startup.log。")
+                    end
                 end)
             end,
             hold_callback = function(article)

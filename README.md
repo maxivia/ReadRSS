@@ -2,6 +2,24 @@
 
 面向 KOReader 与电子墨水屏的中文 RSS 阅读器，基于 [QuickRSS](https://github.com/qewer33/quickrss.koplugin) 的 MIT 开源代码独立优化。非原项目、KOReader 或 RSSHub 官方产品。
 
+## v1.0.3-test.1 正文崩溃诊断版（预发行）
+
+适用于在文石等 Android 墨水屏设备上，新闻列表正常、点开正文时 KOReader 闪退的情况。此版本用于定位问题，并非已经验证修复的正式版本。
+
+- 细化正文日志：缓存读取、字体与导航栏、HTML 构建、原生渲染、后台任务、重排和内存统计。
+- 保留上一轮日志，避免重启覆盖关键崩溃现场。
+- 捕获正文打开过程的 Lua 异常，保留订阅和缓存；原生崩溃或系统杀进程仍需结合日志定位。
+- 30 个 Lua 文件通过语法检查，并通过模拟回归测试；文石真机验证待完成。
+
+### 安装与反馈
+
+1. 完全退出 KOReader，备份并替换 `koreader/plugins/readrss.koplugin`，不要删除 `koreader/readrss/`。
+2. 打开 ReadRSS，点开一条此前导致闪退的新闻。
+3. 闪退后不要重开 KOReader，使用文石文件管理器查看 `koreader/readrss/readrss-startup.log`；若已经重启，可查看 `readrss-previous.log`。
+4. 把日志、设备型号、KOReader 版本和操作步骤发给维护者；如需回退，只替换插件为 v1.0.2，不必删除数据。
+
+测试版为 GitHub Pre-release，不替代 Storefront 正式版。
+
 ## v1.0.2 独立数据与内存优化
 
 - 程序目录 `plugins/readrss.koplugin`，数据目录 `koreader/readrss/`，不会自动读取、移动或覆盖 `quickrss/`。
