@@ -1,6 +1,6 @@
 local Icons=require("readrss/ui/icons")
 local TextMeasure=require("readrss/ui/text_measure")
-local M={FOOTER_SIZE=16}
+local M={FOOTER_SIZE=20,FOOTER_BOLD=true}
 
 -- Native ButtonTable draws checked_func's checkmark at the end and keeps
 -- the actual icon at the start. Short, consistent labels remain easy to tap.
@@ -9,6 +9,23 @@ function M.item(icon,label,callback,selected)
         font_size=16,font_bold=false,avoid_text_truncation=true}
     if selected~=nil then entry.checked_func=function() return selected==true end end
     return entry
+end
+
+-- A non-interactive full-width group heading in the native ButtonDialog.
+-- Smaller, bold gray text distinguishes headings from actual icon actions.
+function M.section(label)
+    return {{text=label,align="left",enabled=false,font_bold=true,font_size=14,
+        avoid_text_truncation=false,callback=function() end}}
+end
+
+-- KOReader always inverts a normal Button on tap when flash_ui is enabled.
+-- Override only the footer filter's tap method (not the global setting):
+-- invoke its callback directly, exactly once, and consume the tap.
+function M.tapWithoutFlash(button)
+    if (button.enabled or button.allow_tap_when_disabled) and button.callback then
+        button.callback()
+    end
+    if button.readonly~=true then return true end
 end
 
 function M.footer(source,today,unread,saved,width,pad,TextWidget,face)
@@ -20,7 +37,7 @@ function M.footer(source,today,unread,saved,width,pad,TextWidget,face)
     -- Footer's reserved button size includes its horizontal padding.
     local available=math.max(0,width-2*pad-2)
     local function fits(s)
-        return TextMeasure.width(TextWidget,s,face,false)<=available
+        return TextMeasure.width(TextWidget,s,face,M.FOOTER_BOLD)<=available
     end
     local full=prefix..name..suffix
     if fits(full) then return full end

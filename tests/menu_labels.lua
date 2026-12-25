@@ -32,4 +32,15 @@ local entry=M.item(Icons.CALENDAR,"今日新闻",function() calls=calls+1 end,tr
 assert(entry.text:sub(1,#Icons.CALENDAR)==Icons.CALENDAR and entry.checked_func() and entry.align=="left")
 local old=calls;entry.callback();assert(calls==old+1)
 assert(not M.item(Icons.NEWS,"全部新闻",function()end,false).checked_func())
+assert(M.FOOTER_SIZE==20 and M.FOOTER_BOLD==true)
+local heading=M.section("刷新与诊断")[1]
+assert(heading.enabled==false and heading.font_bold and heading.text=="刷新与诊断")
+local n=0
+local btn={enabled=true,callback=function()n=n+1 end,
+    _doFeedbackHighlight=function()error("unexpected flash")end,
+    _undoFeedbackHighlight=function()error("unexpected flash")end}
+assert(M.tapWithoutFlash(btn) and n==1)
+btn.enabled=false;assert(M.tapWithoutFlash(btn) and n==1)
+btn.enabled=true;btn.readonly=true;assert(M.tapWithoutFlash(btn)==nil and n==2)
+print("PASS: grouped headers, original font and one-tap no-inversion callback")
 print("PASS: source names, dot statuses, long UTF-8 labels, legacy measurement cleanup and checked icon entries")

@@ -174,10 +174,11 @@ function QuickRSSUI:init()
     self.filter_button = Button:new{
         text = self:_filterLabel(),
         callback = function() self:_openFilterDialog() end,
-        bordersize = 0, margin = 0, padding_h = PAD, padding_v = 0,
-        width = self.filter_width, height = btn_h, align = "left",
+        bordersize = 0, margin = 0,
+        width = self.filter_width, align = "left",
         text_font_face = "cfont", text_font_size = MenuLabels.FOOTER_SIZE,
-        text_font_bold = false, avoid_text_truncation = false,
+        text_font_bold = MenuLabels.FOOTER_BOLD, avoid_text_truncation = false,
+        onTapSelectButton = MenuLabels.tapWithoutFlash,
     }
     self.footer_group = HorizontalGroup:new{
         align = "center",
@@ -466,16 +467,14 @@ end
 function QuickRSSUI:_openMenu()
     local dialog
     local item=MenuLabels.item
+    local section=MenuLabels.section
     local refreshing=self._refresh
     dialog = ButtonDialog:new{
         title = Icons.SETTINGS .. "  ReadRSS 菜单",
         title_align = "center",
         width_factor = 0.94,
         buttons = {
-            {
-                item(Icons.CALENDAR,"今日新闻",function() UIManager:close(dialog);self:_switchView(true) end,self.filter_today),
-                item(Icons.NEWS,"全部新闻",function() UIManager:close(dialog);self:_switchView(false) end,not self.filter_today),
-            },
+            section("刷新与诊断"),
             {
                 item(refreshing and Icons.STOP or Icons.FETCH,
                     refreshing and ("停止 "..refreshing.done.."/"..refreshing.total) or "刷新新闻",function()
@@ -509,20 +508,23 @@ function QuickRSSUI:_openMenu()
                     self:_populateItems()
                 end,self.safe_thumbnails==true),
             },
+            section("订阅"),
             {
                 item(Icons.TRANSLATE,"RSSHub 中心",function() UIManager:close(dialog);self:_openCatalog() end),
                 item(Icons.FEEDS,"订阅源",function() UIManager:close(dialog);self:_openFeedList() end),
             },
-            {
-                item(Icons.SETTINGS,"设置",function() UIManager:close(dialog);self:_openSettings() end),
-                item(Icons.INFO,"关于",function() UIManager:close(dialog);self:_openAbout() end),
-            },
+            section("缓存管理"),
             {
                 item(Icons.CLEAR,"清理已读",function() UIManager:close(dialog);self:_clearReadArticles() end),
                 item(Icons.CLEAR,"删除收藏",function() UIManager:close(dialog);self:_deleteSavedArticles() end),
             },
             {
                 item(Icons.CLEAR,"清空缓存",function() UIManager:close(dialog);self:_clearCache() end),
+            },
+            section("设置与关于"),
+            {
+                item(Icons.SETTINGS,"设置",function() UIManager:close(dialog);self:_openSettings() end),
+                item(Icons.INFO,"关于",function() UIManager:close(dialog);self:_openAbout() end),
             },
         },
     }
@@ -661,7 +663,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.3-test.5\n"
+        text = "ReadRSS v1.0.3-test.6\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"
@@ -774,7 +776,8 @@ end
 
 function QuickRSSUI:_filterLabel()
     return MenuLabels.footer(self.filter_feed,self.filter_today,self.filter_unread,self.filter_saved,
-        self.filter_width or Screen:getWidth(),PAD,TextWidget,Font:getFace("cfont",MenuLabels.FOOTER_SIZE))
+        self.filter_width or Screen:getWidth(),(Size.padding and Size.padding.button) or PAD,
+        TextWidget,Font:getFace("cfont",MenuLabels.FOOTER_SIZE))
 end
 
 function QuickRSSUI:_updateFilterButton()
