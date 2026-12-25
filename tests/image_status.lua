@@ -1,0 +1,15 @@
+package.path="readrss.koplugin/?.lua;"..package.path
+local M=require("readrss/data/memory")
+local S=require("readrss/ui/image_status")
+assert(S.label("pending")=="加载图片中…" and S.label("loading")=="加载图片中…")
+assert(S.label("offline"):find("待联网",1,true) and S.label("cached")=="点击查看图片")
+assert(S.label("failed"):find("重试",1,true) and S.label("finished"):find("重试",1,true))
+local mib=1048576
+assert(M.articlePixelBudget(64*mib,178*mib)==1500000)
+assert(M.articlePixelBudget(180*mib,178*mib)==4000000)
+assert(M.articlePixelBudget(400*mib,178*mib)==12000000)
+assert(M.articlePixelBudget(600*mib,178*mib)==18000000)
+assert(M.articlePixelBudget(1213*mib,178*mib)==24000000)
+assert(M.articlePixelBudget(1213*mib,500*mib)==12000000)
+assert(M.imagePixelLimit(1213*mib)==4000000)
+print("PASS: accurate image states and bounded adaptive total budget; original single-image guard retained")

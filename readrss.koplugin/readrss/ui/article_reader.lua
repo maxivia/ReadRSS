@@ -37,6 +37,7 @@ local TextMeasure      = require("readrss/ui/text_measure")
 local Pagination       = require("readrss/ui/pagination")
 local Typeset          = require("readrss/ui/typeset")
 local TableLayout      = require("readrss/ui/table_layout")
+local ImageStatus      = require("readrss/ui/image_status")
 local Content          = require("readrss/data/content")
 local Translator       = require("ui/translator")
 local UIManager        = require("ui/uimanager")
@@ -275,6 +276,7 @@ function ArticleReader:init()
     stage("footer ready")
 
     stage("HTML generation begin")
+    self._image_state="pending"
     self:_buildHtml()
     stage("HTML generated: bytes="..#self.html)
     self.scroll_w = screen_w
@@ -319,6 +321,9 @@ function ArticleReader:_buildHtml()
     local article_images_enabled = Config.getArticleSettings().article_images_enabled
     local content_parts = {}
     local remaining_pixels=Memory.articlePixelBudget()
+    self._unloaded_images=0
+    self._remote_image_links={}
+    local banner_name
     local function admit(name)
         local w,h=Images.safeFile(IMAGE_DIR.."/"..name)
         if w and h and w*h<=remaining_pixels then remaining_pixels=remaining_pixels-w*h;return true end
@@ -329,6 +334,7 @@ function ArticleReader:_buildHtml()
     if article_images_enabled and self.article.image_url then
         local fname = Images.getCachedImage(self.article.image_url)
         if fname and admit(fname) then
+            banner_name=fname
             table.insert(content_parts,
                 '<a class="img-link" href="readrss-img:' .. fname .. '">'
                 .. '<img src="' .. fname .. '" style="width:100%">'
@@ -396,7 +402,7 @@ function ArticleReader:_buildHtml()
         -- Derives a URL stem by stripping the CDN dimension suffix ("-NNNxNNN") and
         -- file extension so variants like "squeak3-640x427.jpg" and
         -- "squeak3-1152x648.jpg" are both caught by the same prefix.
-        if self.article.image_url and Images.getCachedImage(self.article.image_url) then
+        if self.article.image_url and banner_name then
             local base = self.article.image_url:match("^([^?#]+)") or self.article.image_url
             -- Try stripping "-NNNxNNN.ext" (e.g. Ars Technica CDN) first;
             -- fall back to just stripping ".ext" (e.g. Hackaday "?w=800" style).
@@ -409,6 +415,10 @@ function ArticleReader:_buildHtml()
         -- Strip explicit width/height/style attrs so CSS max-width takes effect,
         -- then download remote images and rewrite src to local filenames.
         body = Images.localizeImages(Images.constrainImages(body), true)
+        -- Remove the already-rendered banner before charging its duplicate
+        -- to the inline pixel budget (otherwise a deferred placeholder could
+        -- also survive the old after-admission duplicate check).
+        if banner_name then body=stripImgByBase(body,banner_name,1) end
         -- Only cache-local image filenames reach the rendering engine.
         body=body:gsub("<[Ii][Mm][Gg]%s[^>]*>",function(tag)
             local src=tag:match('%s[Ss][Rr][Cc]%s*=%s*"([^"]+)"')
@@ -416,24 +426,17 @@ function ArticleReader:_buildHtml()
             if src and src:match("^%x+%.%a+$") then
                 if admit(src) then return tag end
                 if Images.safeFile(IMAGE_DIR.."/"..src) then
-                    return '<p><a href="readrss-img:'..src..'">查看图片（为节省内存暂不内嵌）</a></p>'
+                    return '<p><a href="readrss-img:'..src..'">'..ImageStatus.label("cached")..'</a></p>'
                 end
                 return '<p>图片过大或格式不支持，已暂缓显示。</p>' 
             end
             if src and src:match("^https?://") then
-                return '<p><a href="'..escapeHtml(src)..'">查看原图（未内嵌）</a></p>'
+                self._unloaded_images=self._unloaded_images+1
+                self._remote_image_links[self._unloaded_images]=src
+                return '<p><a href="readrss-load-img:'..self._unloaded_images..'">'..ImageStatus.label(self._image_state)..'</a></p>'
             end
             return ""
         end)
-
-        -- Pass 2 (post-localization): strip by the local filename (safety net for
-        -- any variant that survived Pass 1 after URL rewriting).
-        if self.article.image_url then
-            local fname = Images.getCachedImage(self.article.image_url)
-            if fname then
-                body = stripImgByBase(body, fname, 1)
-            end
-        end
 
         -- Wrap <img> tags in tappable links for full-screen preview.
         body = body:gsub('(<img[^>]*src%s*=%s*")([^"]+)("[^>]*/?>)',
@@ -524,6 +527,17 @@ end
 
 function ArticleReader:_onLinkTapped(link)
     if not link or not link.uri then return end
+    local remote_id=link.uri:match("^readrss%-load%-img:(%d+)$")
+    if remote_id and self._remote_image_links and self._remote_image_links[tonumber(remote_id)] then
+        local settings=Config.getArticleSettings()
+        if not settings.article_images_enabled then return end
+        if self._image_state=="loading" or self._image_state=="pending" then
+            UIManager:show(Notification:new{text="加载图片中…"})
+        else
+            self:_loadAssets(false,true)
+        end
+        return
+    end
 
     local img_file = link.uri:match("^readrss%-img:(.+)$")
     if img_file and img_file:match("^%x+%.%a+$") then
@@ -655,20 +669,43 @@ function ArticleReader:onShow()
     stage("onShow complete")
 end
 
-function ArticleReader:_loadAssets(force)
+function ArticleReader:_updateImageState(state,force_reflow)
+    local prior=self._image_state
+    self._image_state=state
+    if force_reflow or (self._unloaded_images or 0)>0 and ImageStatus.label(prior)~=ImageStatus.label(state) then
+        if self.layout_group and not self._reader_closed then
+            stage("asset reflow begin")
+            self:_buildHtml()
+            self:_applyPrefs(self.prefs)
+            stage("asset reflow complete")
+        end
+    end
+end
+
+function ArticleReader:_loadAssets(force,images_only)
     if self._body_unavailable then
-        if force then UIManager:show(Notification:new{text="请退出并在内存充足时重新打开，避免覆盖未读取的原正文。"}) end
+        self._image_state="failed"
+        if force or images_only then UIManager:show(Notification:new{text="请退出并在内存充足时重新打开，避免覆盖未读取的原正文。"}) end
         return
     end
     local settings=Config.getArticleSettings()
+    if images_only then
+        -- Copy preferences so the image retry cannot alter saved settings
+        -- or unexpectedly trigger a full-text extraction.
+        local copy={}
+        for k,v in pairs(settings) do copy[k]=v end
+        settings=copy;settings.fulltext_enabled=false
+    end
     stage("assets requested; images="..tostring(settings.article_images_enabled).." fulltext="..tostring(settings.fulltext_enabled))
     if not force and not settings.fulltext_enabled and not settings.article_images_enabled then return end
     local NetworkMgr=require("ui/network/manager")
     if not NetworkMgr:isConnected() then
-        if force then UIManager:show(Notification:new{text="请连接 Wi-Fi 后再获取全文"}) end
+        self:_updateImageState("offline")
+        if force or images_only then UIManager:show(Notification:new{text="请连接 Wi-Fi 后再加载"}) end
         return
     end
-    if force then Worker:cancel(self); UIManager:show(Notification:new{text="后台尝试获取全文…" }) end
+    if force then Worker:cancel(self); UIManager:show(Notification:new{text="后台尝试获取全文…"}) end
+    if settings.article_images_enabled then self:_updateImageState("loading") end
     local article=self.article
     local input={}
     for k,v in pairs(article) do input[k]=v end
@@ -688,7 +725,7 @@ function ArticleReader:_loadAssets(force)
         if self._reader_closed then return end
         stage("asset worker returned; result="..tostring(a~=nil))
         if force then UIManager:show(Notification:new{text=a and a._qr_enriched and "已获取更完整的正文" or "未获取到更完整的正文，保留原内容"}) end
-        if not a then return end
+        if not a then self:_updateImageState("failed");return end
         local body_changed=a.content~=article.content or a.full_text~=article.full_text
         local changed=body_changed or a.image_path~=article.image_path
         if body_changed then article._body_dirty=true;self._body_unavailable=false end
@@ -696,7 +733,7 @@ function ArticleReader:_loadAssets(force)
             if a[field]~=nil then article[field]=a[field] end
         end
         Cache.saveArticles(self.all_articles or self.articles or {article})
-        if changed then stage("asset reflow begin");self:_buildHtml();self:_applyPrefs(self.prefs);stage("asset reflow complete") end
+        self:_updateImageState("finished",changed)
     end)
 end
 
