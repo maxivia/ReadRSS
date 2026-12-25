@@ -2,6 +2,10 @@
 
 面向 KOReader 与电子墨水屏的中文 RSS 阅读器，基于 [QuickRSS](https://github.com/qewer33/quickrss.koplugin) 的 MIT 开源代码独立优化。非原项目、KOReader 或 RSSHub 官方产品。
 
+## v1.0.3-test.2 正文兼容性修复（预发行）
+
+修复部分 KOReader 版本点击正文时，底部上一篇/下一篇标题调用不存在的 `TextWidget.getTextWidth` 而触发 Lua 崩溃。旧版回退到已有的 TextWidget 实例测宽接口，并在测量后释放临时控件；继续保留单行标题、省略号、音量键切换和原阅读界面。保留 test.1 的细化日志。新增旧版无静态测宽接口的回归测试，同时验证新版静态接口和异常回退。真机仍需复测。
+
 ## v1.0.3-test.1 正文崩溃诊断版（预发行）
 
 适用于在文石等 Android 墨水屏设备上，新闻列表正常、点开正文时 KOReader 闪退的情况。此版本用于定位问题，并非已经验证修复的正式版本。

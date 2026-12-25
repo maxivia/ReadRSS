@@ -33,6 +33,7 @@ local ScrollHtmlWidget = require("ui/widget/scrollhtmlwidget")
 local Size             = require("ui/size")
 local TitleBar         = require("ui/widget/titlebar")
 local TextWidget       = require("ui/widget/textwidget")
+local TextMeasure      = require("readrss/ui/text_measure")
 local Content          = require("readrss/data/content")
 local Translator       = require("ui/translator")
 local UIManager        = require("ui/uimanager")
@@ -223,7 +224,7 @@ function ArticleReader:init()
     local function fitTitle(title, left, width)
         title=(title or ""):gsub("%s+"," ")
         local prefix,suffix=left and "◀  " or "", left and "" or "  ▶"
-        local measure=TextWidget.getTextWidth
+        local measure=function(text,face,bold) return TextMeasure.width(TextWidget,text,face,bold) end
         local margin=pad*2+Size.border.button*2+Screen:scaleBySize(4)
         if measure(prefix..title..suffix,face,false)<=width-margin then return prefix..title..suffix end
         local chars,pos={},1

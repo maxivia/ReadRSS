@@ -19,3 +19,6 @@ ReadRSS v1.0.2 | 独立数据目录 + 内存优化
 完整说明、开源许可和上游链接见 README.md。未在真实文石完成测试。
 
 v1.0.3-test.1：仅供正文崩溃定位，不是正式商店版本。保留现有 readrss 数据目录，不清空订阅与缓存。退出 KOReader，备份旧 readrss.koplugin 文件夹，再替换插件目录。点击一条此前导致闪退的新闻，若再次崩溃，不要重开 KOReader，拍摄 readrss/readrss-startup.log；已经重开则检查 readrss/readrss-previous.log。日志含阶段名、内存计数和字节数，不主动记录订阅地址或新闻内容。测完可恢复旧插件包。
+
+
+v1.0.3-test.2：修复旧版 KOReader 缺少 TextWidget.getTextWidth 的正文打开错误，保留单行标题、日志和原数据目录。仍为预发行，请先真机验证。
