@@ -244,7 +244,6 @@ end
 function QuickRSSUI:_title()
     local st=self._refresh
     if st then
-        if st.hub_scanning then return Icons.FEEDS.." 检测公共实例 "..st.hub_scanning.done.."/"..st.hub_scanning.total end
         return Icons.FEEDS.." 更新 "..st.done.."/"..st.total.." · "..(st.source or "全部")
     end
     local prompt=PullRefresh.title(self._pull_stage,self.filter_feed)
@@ -413,7 +412,7 @@ function QuickRSSUI:_fetch(retry_only, source, record)
             local is_hub=Hub.match(state.hub,feed.url)~=nil
             local function submit()
             attempt=attempt+1
-            Worker:submit(state, 1, is_hub and 35 or 18, function()
+            Worker:submit(state, 1, 18, function()
                 if not is_hub and host and state.limited_hosts[host] then return nil,"HTTP 429 · 同一服务器已限流，本轮跳过" end
                 if settings.custom_dns then pcall(function() require("readrss/lib/dns").install() end) end
                 if is_hub then
@@ -485,17 +484,10 @@ function QuickRSSUI:_fetch(retry_only, source, record)
             if is_hub then hub_jobs[#hub_jobs+1]=submit else submit() end
         end
         if #hub_jobs>0 then
-            state.hub_scanning={done=0,total=#state.hub.bases}
-            self:_updateTitle()
-            Hub.prepare(state,state.hub,function(result)
+            Hub.resolve(state,state.hub,function()
                 if self._closed or self._refresh~=state then return end
-                state.hub_scanning=nil;state.hub_health=result
-                self:_updateTitle()
+                state.hub_instance=state.hub.active
                 for _,submit in ipairs(hub_jobs) do submit() end
-            end,function(progress)
-                if self._closed or self._refresh~=state then return end
-                state.hub_scanning=progress
-                if progress.done%3==0 then self:_updateTitle() end
             end)
         end
     end
@@ -814,7 +806,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.4-test.2\n"
+        text = "ReadRSS v1.0.4-test.3\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"

@@ -1,5 +1,13 @@
 # ReadRSS
 
+## v1.0.4-test.3 · 固定实例与本地网络绑定（预发行）
+
+- 日常全部、单源、下拉刷新及失败重试直接使用选定的 RSSHub 实例，不再预先检测公共实例、自动换公共实例。实例列表只在订阅中心设置更新，公共健康检测需手动触发。
+- 自定义实例支持 HTTP / HTTPS、端口及路径前缀。可设置默认公共实例，并另外为一个或多个自定义实例绑定 Wi-Fi 名称。
+- Android 原版 KOReader 通常不提供 SSID，因此可选「本地实例可达时使用」：仅在明确启用后每次刷新短暂访问一个配置的 /healthz，成功即用本地，失败则用默认。不会假装已经识别 Wi-Fi，不需要扫描公共实例。
+- 普通 RSS 以及已有私人、带认证参数的订阅保留原始 URL；订阅中心新增可切换路由保存官方标准路径，实际请求使用当前实例。
+
+
 ## v1.0.4-test.2 · RSSHub 中心选单与失败源重刷（预发行）
 
 RSSHub 中心将三个工具（搜索、实例选单、更新官方路由目录）与分类浏览分组。实例选单自动读取官方最新公共实例，进入时检测当前设备网络，展示可连通的实例、延迟和未连通状态；可选自动模式或手动优先实例，失败时仍自动切换。无需输入公共实例地址。刷新历史的任意记录可选择「重新扫描并刷新失败源」，只针对仍有效的失败订阅进行新一轮实例检测和实际 RSS 获取，生成新记录，保留过去的结果。
@@ -14,7 +22,7 @@ RSSHub 中心可以检测已订阅的全部源，也可从刷新结果单独检�
 
 面向 KOReader 与电子墨水屏的中文 RSS 阅读器，基于 [QuickRSS](https://github.com/qewer33/quickrss.koplugin) 的 MIT 开源代码独立优化。非原项目、KOReader 或 RSSHub 官方产品。
 
-> **最新测试版：** [v1.0.4-test.2 下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4-test.2) · [ZIP 安装包](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4-test.2/readrss.koplugin-v1.0.4-test.2.zip)
+> **最新测试版：** [v1.0.4-test.3 下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4-test.3) · [ZIP 安装包](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4-test.3/readrss.koplugin-v1.0.4-test.3.zip)
 >
 > **最新正式版：** [v1.0.3 下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.3) · [ZIP 安装包](https://github.com/maxivia/ReadRSS/releases/download/v1.0.3/readrss.koplugin-v1.0.3.zip)
 

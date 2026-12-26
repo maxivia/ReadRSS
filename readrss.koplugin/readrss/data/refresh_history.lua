@@ -18,6 +18,7 @@ function History.snapshot(state)
         total=n(state.total),done=n(state.done),failed=n(state.failed),
         source=state.source and str(state.source,300) or nil,
         errors={},switched={},failed_feeds={},truncated=false}
+    if type(state.hub_instance)=="string" then r.hub_instance=str(state.hub_instance,512) end
     if type(state.hub_health)=="table" then
         r.hub_health={total=n(state.hub_health.total),available=n(state.hub_health.available)}
     end

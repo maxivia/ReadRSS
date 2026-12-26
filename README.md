@@ -7,8 +7,8 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 ## Downloads
 
 - [Stable v1.0.3](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.3)
-- [Latest test build v1.0.4-test.2](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4-test.2)
-- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4-test.2/readrss.koplugin-v1.0.4-test.2.zip)
+- [Latest test build v1.0.4-test.3](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4-test.3)
+- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4-test.3/readrss.koplugin-v1.0.4-test.3.zip)
 
 ## Features
 
@@ -19,8 +19,9 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 
 ## New in the test build
 
-- Public RSSHub instance catalog updated daily from the official documentation. Network checks rank reachable instances, then validate the actual RSS route. Ordinary RSS and private URLs stay unchanged.
-- A grouped RSSHub center with a public-instance picker, latency and availability indicators, automatic selection or manual preference, and automatic fallback.
+- RSSHub public-instance catalog updated in the settings screen. Normal refreshes use the selected instance directly, with no public-instance preflight. Ordinary RSS and existing private or protected URLs stay unchanged.
+- A grouped RSSHub center with a public-instance picker, latency and availability indicators, fixed default selection, custom HTTP/HTTPS instances, and optional network-based local override.
+- Wi-Fi name bindings on supported devices, or an opt-in short check of a single local instance when the SSID is unavailable (including stock Android). Choose a public default for use away from home.
 - Ten recent refresh records are retained locally. Retry failed subscriptions directly from a record, or check alternate RSSHub paths.
 - Subscription type labels. Original subscriptions, reading records and favorites are preserved.
 

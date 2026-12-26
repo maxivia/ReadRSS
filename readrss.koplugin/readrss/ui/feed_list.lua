@@ -145,7 +145,7 @@ function FeedListUI:_populateFeeds()
     self.feed_list:resetLayout()
 
     local feeds = Config.getFeeds()
-    self._hub_types=Hub.context()
+    self._hub_types=Hub.context(Config)
     self._hub_custom=Config.getLegacyHubInstance and Config.getLegacyHubInstance() or (Config.getHubInstance and Config.getHubInstance())
 
     if #feeds == 0 then
@@ -222,7 +222,7 @@ function FeedListUI:_makeFeedRow(feed, index)
             },
             VerticalSpan:new{ width = math.floor(PAD / 2) },
             TextBoxWidget:new{
-                text          = Hub.typeLabel(self._hub_types or Hub.context(),feed.url,self._hub_custom).." · "..feed.url,
+                text          = Hub.typeLabel(self._hub_types or Hub.context(Config),feed.url,self._hub_custom).." · "..feed.url,
                 face          = URL_FACE,
                 width         = text_w,
                 height        = Screen:scaleBySize(20),

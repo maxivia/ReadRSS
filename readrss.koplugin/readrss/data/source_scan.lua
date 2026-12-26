@@ -71,10 +71,12 @@ function Scan.start(owner,feeds,settings,callback,config,all_feeds,alternate_onl
         if is_hub then hub_jobs[#hub_jobs+1]=submit else submit() end
     end
     if #hub_jobs>0 then
-        Hub.prepare(owner,state.hub,function(health)
-            state.health=health
+        local function launch()
             for _,submit in ipairs(hub_jobs) do submit() end
-        end)
+        end
+        if alternate_only then
+            Hub.prepare(owner,state.hub,function(health) state.health=health;launch() end)
+        else Hub.resolve(owner,state.hub,launch) end
     end
     if state.total==0 then callback(state) end
     return state

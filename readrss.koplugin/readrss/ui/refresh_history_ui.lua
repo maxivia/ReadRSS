@@ -12,8 +12,9 @@ local function summary(record)
         msg=os.date("%Y-%m-%d %H:%M:%S",record.completed_at).."\n"..msg
     end
     if record.source then msg=msg.."\n订阅："..record.source end
+    if record.hub_instance then msg=msg.."\n使用实例："..record.hub_instance end
     if record.hub_health then msg=msg.."\n公共实例可连接 "..record.hub_health.available.."/"..record.hub_health.total end
-    if record.switched and #record.switched>0 then msg=msg.."\n\n自动切换实例 "..#record.switched.." 个源\n"..table.concat(record.switched,"\n") end
+    if record.switched and #record.switched>0 then msg=msg.."\n\n使用不同实例 "..#record.switched.." 个源\n"..table.concat(record.switched,"\n") end
     if record.errors and #record.errors>0 then msg=msg.."\n\n失败详情\n"..table.concat(record.errors,"\n") end
     if record.truncated then msg=msg.."\n\n历史记录达到安全体积限制，部分详细信息未保留。" end
     return msg
@@ -41,7 +42,7 @@ function UI.open(view)
             end},
         }
         if #failures>0 then
-            rows[#rows+1]={text="重新扫描并刷新失败源",mandatory=tostring(#failures),bold=true,callback=function()
+            rows[#rows+1]={text="使用当前实例重试失败源",mandatory=tostring(#failures),bold=true,callback=function()
                 view:_retryRecord(record)
             end}
             rows[#rows+1]={text="检测本次失败源",mandatory=tostring(#failures),callback=function()

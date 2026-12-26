@@ -8,7 +8,7 @@ end}
 package.loaded["readrss/data/parser"]={probeFeed=function(f)
     calls=calls+1
     if f.name=="hub" then
-        if f.url:find("rsshub.email-once.com",1,true) then return {count=4} end
+        if f.url:find("rsshub.email-once.com",1,true) or f.url:find("nas.example:1200",1,true) then return {count=4} end
         return nil,"wantread"
     elseif f.name=="good" then return {count=12}
     elseif f.name=="empty" then return {count=0}
@@ -44,7 +44,9 @@ print("PASS: bounded source scan, valid empty feed, TLS wait, rate-limit deferra
 
 queue={}
 local Public=require("readrss/data/public_instances")
+local scans=0
 Public.scan=function(owner,callback)
+    scans=scans+1
     local r={base="https://rsshub.email-once.com",ok=true,ms=1}
     callback({results={r},ranked={r},total=1,available=1})
 end
@@ -52,13 +54,13 @@ local hf={name="hub",url="https://rsshub.umzzz.com/ithome/iphone?limit=10"}
 local scanned=Scan.start({}, {hf}, {}, function(s)last=s end,
     {getHubInstance=function()return "http://nas.example:1200" end}, {hf})
 for _,job in ipairs(queue) do local v,e=job.task();job.callback(v,e) end
-assert(scanned.available==1 and scanned.results[1].switched and scanned.results[1].count==4)
+assert(scans==0 and scanned.available==1 and scanned.results[1].switched and scanned.results[1].count==4)
 assert(scanned.results[1].detail:find("已切换实例",1,true) and hf.url=="https://rsshub.umzzz.com/ithome/iphone?limit=10")
-print("PASS: scan uses RSSHub failover, records selected instance without changing URL")
+print("PASS: scan uses selected RSSHub without public scan, records selected instance without changing URL")
 queue={}
 local alt=Scan.start({}, {hf,{name="direct",url="https://example.org/rss"}}, {}, function(s)last=s end,
     {}, {hf}, true)
 for _,job in ipairs(queue) do local v,e=job.task();job.callback(v,e) end
-assert(alt.total==1 and alt.available==1 and alt.alternate_only and alt.results[1].switched)
+assert(scans==1 and alt.total==1 and alt.available==1 and alt.alternate_only and alt.results[1].switched)
 assert(alt.results[1].alternate_url=="https://rsshub.email-once.com/ithome/iphone?limit=10")
 print("PASS: alternative-only diagnostic excludes ordinary RSS and returns verified alternative path")

@@ -1,0 +1,44 @@
+package.path="readrss.koplugin/?.lua;"..package.path
+local I=require("readrss/data/instance_settings")
+local Hub=require("readrss/data/hub_failover")
+local P=require("readrss/data/public_instances")
+local N=require("readrss/data/network")
+local public="https://rsshub.umzzz.com"
+local localbase="http://nas.example:1200/rsshub"
+assert(I.normalise(" http://192.168.1.4:1200/ ")=="http://192.168.1.4:1200")
+assert(I.normalise(localbase)==localbase)
+assert(I.normalise("https://EXAMPLE.org/RSS")=="https://example.org/RSS")
+for _,bad in ipairs({"ftp://a","http://a:99999","http://user:pw@a","http://a/a?key=1","http://a/../b","http://a/#x","http://","http://a:abc"}) do assert(not I.normalise(bad),bad)end
+local ssid
+I.currentSSID=function()return ssid end
+local function ctx(rules)
+    return Hub.context({getHubSelection=function()return public end,getHubProfiles=function()return rules or {} end})
+end
+P.scan=function()error("public scan called during fixed refresh")end
+local probes=0
+local healthy=true
+N.get=function(url,opts)
+    probes=probes+1
+    assert(url==localbase.."/healthz" and opts.no_redirect and opts.total==2)
+    return healthy and "OK" or nil
+end
+package.loaded["readrss/data/worker"]={submit=function(_,_,_,timeout,fn,cb)assert(timeout==4);cb(fn())end}
+local feed={name="News",url="https://rsshub.app/ithome/iphone?limit=10"}
+local function check(rules,expected)
+    local c=ctx(rules)
+    Hub.resolve({},c,function()end)
+    local urls={}
+    local result=Hub.run(c,feed,function(f)urls[#urls+1]=f.url;return nil,"timeout"end)
+    assert(c.active==expected and #urls==1 and urls[1]==expected.."/ithome/iphone?limit=10")
+    assert(not result.value and #result.attempts==1)
+    assert(not Hub.match(c,"https://direct.example/rss"))
+    assert(not Hub.match(c,localbase.."/private?access_key=x"))
+    assert(feed.url=="https://rsshub.app/ithome/iphone?limit=10")
+end
+check({},public);assert(probes==0)
+ssid="Home";check({{base=localbase,ssid="Home"}},localbase);assert(probes==0)
+ssid="Work";check({{base=localbase,ssid="Home"}},public);assert(probes==0)
+ssid=nil;check({{base=localbase,ssid="Home"}},public);assert(probes==0)
+check({{base=localbase,reachable=true}},localbase);assert(probes==1)
+healthy=false;check({{base=localbase,reachable=true}},public);assert(probes==2)
+print("PASS: fixed public-only selection, no public scans, HTTP custom URL, Wi-Fi match/mismatch/unknown, opt-in single local probe and fallback")
