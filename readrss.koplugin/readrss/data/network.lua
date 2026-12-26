@@ -1,6 +1,14 @@
 -- One bounded HTTP/HTTPS client for feeds and images. No TLS downgrade or
 -- retry of rejected requests; explicit cross-protocol redirects.
-local N={}
+local N={FEED_BLOCK=12,FEED_TOTAL=25,FEED_WORKER=32}
+function N.feedOptions()
+    return {block=N.FEED_BLOCK,total=N.FEED_TOTAL,limit=8*1024*1024}
+end
+-- Only called from a subprocess. Every explicit test and refresh uses
+-- the same DNS preference; never install a resolver in the UI process.
+function N.applyCustomDNS(settings)
+    if settings and settings.custom_dns then pcall(function()require("readrss/lib/dns").install()end) end
+end
 local function scheme(url) return type(url)=="string" and url:match("^(https?)://") end
 local redirects={[301]=true,[302]=true,[303]=true,[307]=true,[308]=true}
 function N.host(url)
@@ -10,6 +18,10 @@ end
 function N.get(url, opts)
     opts=opts or {}
     local current,seen=url,{}
+    -- KOReader's socket timeouts reset between polls. Bound the whole body
+    -- and redirect chain as well; the worker remains the hard deadline.
+    local started=os.time()
+    local budget=opts.total or 12
     for _=1,5 do
         local protocol=scheme(current)
         if not protocol then return nil,"不支持的网络地址" end
@@ -18,14 +30,17 @@ function N.get(url, opts)
         local http=require(protocol=="https" and "ssl.https" or "socket.http")
         local socketutil=require("socketutil")
         local chunks,size={},0
-        socketutil:set_timeout(opts.block or 5,opts.total or 12)
+        local remaining=budget-(os.time()-started)
+        if remaining<=0 then return nil,"Request timed out" end
+        socketutil:set_timeout(math.min(opts.block or 5,remaining),remaining)
         local ok,result,code,headers,status=pcall(http.request,{
             url=current, method="GET",redirect=false,
-            headers={["user-agent"]="ReadRSS/1.0.4 (KOReader)",
+            headers={["user-agent"]="ReadRSS/1.0.5 (KOReader)",
                 accept=opts.accept or "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.5",
                 ["accept-encoding"]="identity"},
             sink=function(chunk,err)
                 if err then return nil,err end
+                if os.time()-started>=budget then return nil,"sink timeout" end
                 if chunk then
                     size=size+#chunk
                     if size>(opts.limit or 8*1024*1024) then return nil,"Response too large" end

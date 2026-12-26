@@ -1,5 +1,13 @@
 # ReadRSS
 
+## v1.0.5 · 正式版
+
+[正式版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5/readrss.koplugin-v1.0.5.zip)
+
+- ReadRSS 五项主菜单改为固定全屏页面，不再使用可拖动弹窗；退出子页面回到原主菜单。
+- 刷新结果 → 退订失败源：选择一项并确认，仅退订对应 URL，保留已下载文章、收藏、刷新历史。
+- 汇总 v1.0.5 测试版全部改进。70 个 Lua 文件语法检查、31 项单元和 50 项模拟集成测试通过；新 UI 待文石实测。
+
 ## v1.0.5-test.5 · 主菜单层级修复（预发行）
 
 [测试版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.5) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.5/readrss.koplugin-v1.0.5-test.5.zip)

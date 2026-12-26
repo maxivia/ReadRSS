@@ -1,338 +1,87 @@
--- QuickRSS: Settings UI
--- Fixed-size centered popup for configuring article limits.
--- Opened from the hamburger menu in QuickRSSUI.
---
--- Settings managed here:
---   items_per_feed     – how many recent articles to keep per feed after fetching
---   max_cache_age_days – treat cached articles as stale after N days (0 = never)
-
-local Blitbuffer      = require("ffi/blitbuffer")
-local CenterContainer = require("ui/widget/container/centercontainer")
-local Config          = require("readrss/data/config")
-local Icons           = require("readrss/ui/icons")
-local Device          = require("device")
-local FrameContainer  = require("ui/widget/container/framecontainer")
-local Geom            = require("ui/geometry")
-local InputContainer  = require("ui/widget/container/inputcontainer")
-local InputDialog     = require("ui/widget/inputdialog")
-local Size            = require("ui/size")
-local SpinWidget      = require("ui/widget/spinwidget")
-local SR              = require("readrss/ui/settings_row")
-local TextWidget      = require("ui/widget/textwidget")
-local TitleBar        = require("ui/widget/titlebar")
-local UIManager       = require("ui/uimanager")
-local VerticalGroup   = require("ui/widget/verticalgroup")
-local T               = require("ffi/util").template
-local _               = require("readrss/ui/zh")
-
-local Screen = Device.screen
-
-local DEFAULT_FT_URL = "https://ftr.fivefilters.net/makefulltextfeed.php"
-local PAD        = SR.PAD
-local ROW_H      = SR.ROW_H
-local VALUE_FACE = SR.VALUE_FACE
-
--- ─────────────────────────────────────────────────────────────────────────────
-local SettingsUI = InputContainer:extend{
-    name     = "quickrss_settings",
-    on_close = nil,   -- optional callback fired when the popup closes
-}
-
-local function ageText(days)
-    if days == 0 then return _("Never") end
-    return T(_("%1 d"), days)
+-- Four categories; every saved preference is owned by exactly one screen.
+local Config=require("readrss/data/config")
+local Nav=require("readrss/ui/nav_menu")
+local UIManager=require("ui/uimanager")
+local SpinWidget=require("ui/widget/spinwidget")
+local InputDialog=require("ui/widget/inputdialog")
+local M={}
+local DEFAULT_FT_URL="https://ftr.fivefilters.net/makefulltextfeed.php"
+local function status(v)return v and "开启" or "关闭" end
+local function set(key,value)
+    local current=Config.getArticleSettings()
+    current[key]=value
+    Config.saveArticleSettings(current)
 end
-
-function SettingsUI:init()
-    local screen_w = Screen:getWidth()
-    local screen_h = Screen:getHeight()
-
-    self.key_events = {
-        Close = { { "Back" }, doc = "close settings" },
-    }
-
-    -- Current settings (merged with defaults)
-    self.s = Config.getArticleSettings()
-
-    -- ── Popup width ───────────────────────────────────────────────────────────
-    local popup_w = math.floor(screen_w * 0.9)
-    local inner_w = popup_w - PAD * 2
-
-    -- ── Title bar ─────────────────────────────────────────────────────────────
-    local title_bar = TitleBar:new{
-        width            = popup_w,
-        title            = Icons.SETTINGS .. "  " .. _("Settings"),
-        with_bottom_line = true,
-        close_callback   = function() self:onClose() end,
-        show_parent      = self,
-    }
-    local title_bar_h = title_bar:getSize().h
-    -- ── Value TextWidgets (stored so SpinWidget callbacks can update them) ────
-    self.items_val = TextWidget:new{
-        text = tostring(self.s.items_per_feed),
-        face = VALUE_FACE,
-    }
-    self.age_val = TextWidget:new{
-        text = ageText(self.s.max_cache_age_days),
-        face = VALUE_FACE,
-    }
-
-    -- ── Row builder (shared) ────────────────────────────────────────────────
-    local function makeRow(label, val_widget, on_tap)
-        return SR.makeRow(inner_w, label, val_widget, on_tap)
+function M.open(view,on_close)
+    local root,display,network,cache,cacheRows,cacheMenu
+    local function changed()
+        if view._cancelThumbs then view:_cancelThumbs() end
+        if view._populateItems and view.articles and #view.articles>0 then view:_populateItems() end
     end
-
-    -- ── Two rows with a separator between them ────────────────────────────────
-    local row1 = makeRow(Icons.LIST .. "  每源文章数量", self.items_val,
-                         function() self:_openItemsSpin() end)
-    local row2 = makeRow(Icons.CLOCK .. "  缓存保留天数",     self.age_val,
-                         function() self:_openAgeSpin() end)
-
-    -- ── Image toggles ────────────────────────────────────────────────────────
-    self.thumb_val = TextWidget:new{
-        text = self.s.thumbnails_enabled and _("On") or _("Off"),
-        face = VALUE_FACE,
-    }
-    local row3 = makeRow(Icons.IMAGE .. "  列表封面图片", self.thumb_val,
-                         function() self:_toggleThumbnails() end)
-
-    self.art_img_val = TextWidget:new{
-        text = self.s.article_images_enabled and _("On") or _("Off"),
-        face = VALUE_FACE,
-    }
-    local row4 = makeRow(Icons.IMAGE .. "  正文图片（按需）", self.art_img_val,
-                         function() self:_toggleArticleImages() end)
-
-    self.card_font_val = TextWidget:new{
-        text = tostring(self.s.card_font_size),
-        face = VALUE_FACE,
-    }
-    local row5 = makeRow(Icons.FONT .. "  卡片字号", self.card_font_val,
-                         function() self:_openCardFontSpin() end)
-
-    -- ── Full-text extraction ────────────────────────────────────────────────
-    self.ft_val = TextWidget:new{
-        text = self.s.fulltext_enabled and _("On") or _("Off"),
-        face = VALUE_FACE,
-    }
-    local row6 = makeRow(Icons.BOOK .. "  全文提取（按需）", self.ft_val,
-                         function() self:_toggleFulltext() end)
-
-    self.ft_url_val = TextWidget:new{
-        text = self.s.fulltext_url == DEFAULT_FT_URL
-            and _("Default") or _("Custom"),
-        face = VALUE_FACE,
-    }
-    local row7 = makeRow(Icons.LINK .. "  全文服务地址", self.ft_url_val,
-                         function() self:_editFulltextUrl() end)
-
-    -- ── Custom DNS ────────────────────────────────────────────────────────────
-    self.dns_val = TextWidget:new{
-        text = self.s.custom_dns and _("On") or _("Off"),
-        face = VALUE_FACE,
-    }
-    local row8 = makeRow(Icons.TRANSLATE .. "  自定义 DNS", self.dns_val,
-                         function() self:_toggleCustomDns() end)
-
-    self.rows_group = VerticalGroup:new{
-        align = "left",
-        CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row1 },
-        CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row2 },
-        CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row3 },
-        CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row4 },
-        CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row5 },
-        CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row6 },
-        CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row7 },
-        CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row8 },
-    }
-
-    -- ── Popup frame ───────────────────────────────────────────────────────────
-    local rows_content_h = ROW_H * 8
-    local popup_h        = title_bar_h + rows_content_h + 2 * Size.border.window
-
-    local popup = FrameContainer:new{
-        width      = popup_w,
-        height     = popup_h,
-        padding    = 0,
-        margin     = 0,
-        bordersize = Size.border.window,
-        background = Blitbuffer.COLOR_WHITE,
-        VerticalGroup:new{
-            align = "left",
-            title_bar,
-            self.rows_group,
-        },
-    }
-
-    -- Full-screen InputContainer so Back key is delivered correctly
-    self[1] = CenterContainer:new{
-        dimen = Geom:new{ w = screen_w, h = screen_h },
-        popup,
-    }
-
-    -- Mirror what feed_list.lua does: queue a deferred setDirty so UIManager
-    -- repaints the full popup once self.dimen is populated after the first
-    -- paintTo() pass.  Without this the popup renders incompletely.
-    UIManager:setDirty(self, function()
-        return "ui", self.dimen
-    end)
+    local function toggle(key,back)
+        set(key,not Config.getArticleSettings()[key])
+        changed();back()
+    end
+    local function number(label,key,min,max,step,default,back)
+        back()
+        UIManager:show(SpinWidget:new{title_text=label,value=Config.getArticleSettings()[key],
+            value_min=min,value_max=max,value_step=step,default_value=default,
+            callback=function(spin)set(key,spin.value);changed(); if cacheMenu and cacheMenu.switchItemTable then cacheMenu:switchItemTable("缓存管理",cacheRows()) end end})
+    end
+    local function fulltextURL()
+        local d
+        d=InputDialog:new{title="全文服务地址",input=Config.getArticleSettings().fulltext_url,
+            input_hint=DEFAULT_FT_URL,buttons={{{text="取消",callback=function()UIManager:close(d);network()end},
+            {text="恢复默认",callback=function()set("fulltext_url",DEFAULT_FT_URL);UIManager:close(d);network()end},
+            {text="保存",is_enter_default=true,callback=function()
+                local value=(d:getInputText() or ""):match("^%s*(.-)%s*$")
+                if not value:match("^https?://[^%s]+$") then view:_notify("请输入有效的 HTTP 或 HTTPS 地址");return end
+                set("fulltext_url",value);UIManager:close(d);network()
+            end}}}}
+        UIManager:show(d);d:onShowKeyboard()
+    end
+    root=function()
+        Nav.show("设置",{
+            Nav.row("阅读排版",nil,function()
+                local Reader=require("readrss/ui/reader_settings")
+                UIManager:show(Reader:new{on_change=changed,on_close=root})
+            end),
+            Nav.row("显示",nil,display),Nav.row("网络与实例",nil,network),Nav.row("缓存管理",nil,cache),
+        },on_close)
+    end
+    display=function()
+        local s=Config.getArticleSettings()
+        Nav.show("显示",{
+            Nav.row("新闻封面",status(s.thumbnails_enabled),function()
+                view.safe_thumbnails=false;toggle("thumbnails_enabled",display)
+            end),
+            Nav.row("正文图片（按需）",status(s.article_images_enabled),function()toggle("article_images_enabled",display)end),
+        },root)
+    end
+    network=function()
+        local s=Config.getArticleSettings()
+        local base=Config.getHubSelection()
+        local rows={Nav.row("RSSHub 实例",base=="original" and "原订阅地址" or base:gsub("^https?://",""),function()
+            require("readrss/ui/catalog_ui").open(nil,nil,"picker",{on_close=network})
+        end),Nav.row("自动全文提取（按需）",status(s.fulltext_enabled),function()toggle("fulltext_enabled",network)end)}
+        -- Manual full-text retrieval still uses this address when automatic extraction is off.
+        rows[#rows+1]=Nav.row("全文服务地址",s.fulltext_url==DEFAULT_FT_URL and "默认" or "自定义",fulltextURL)
+        rows[#rows+1]=Nav.row("自定义 DNS",status(s.custom_dns),function()toggle("custom_dns",network)end)
+        Nav.show("网络与实例",rows,root)
+    end
+    cacheRows=function()
+        local s=Config.getArticleSettings()
+        return {
+            Nav.row("每源文章数量",tostring(s.items_per_feed),function()number("每源文章数量","items_per_feed",5,100,5,20,cache)end),
+            Nav.row("缓存保留天数",s.max_cache_age_days==0 and "不限" or tostring(s.max_cache_age_days).." 天",
+                function()number("缓存保留天数","max_cache_age_days",0,365,1,10,cache)end),
+            Nav.section("清理"),
+            Nav.row("清理已读",nil,function()cache();view:_clearReadArticles()end),
+            Nav.row("清空缓存",nil,function()cache();view:_clearCache()end),
+            Nav.row("删除收藏",nil,function()cache();view:_deleteSavedArticles()end),
+        }
+    end
+    cache=function()cacheMenu=Nav.show("缓存管理",cacheRows(),root)end
+    root()
 end
-
--- ── SpinWidget helpers ────────────────────────────────────────────────────────
-
-function SettingsUI:_openItemsSpin()
-    UIManager:show(SpinWidget:new{
-        title_text      = "每源文章数量",
-        info_text       = _("How many recent articles to keep from each feed"),
-        value           = self.s.items_per_feed,
-        value_min       = 5,
-        value_max       = 100,
-        value_step      = 5,
-        value_hold_step = 10,
-        default_value   = 20,
-        callback = function(spin)
-            self.s.items_per_feed = spin.value
-            Config.saveArticleSettings(self.s)
-            self.items_val:setText(tostring(spin.value))
-            self.rows_group:resetLayout()
-            UIManager:setDirty(self, function() return "ui", self.dimen end)
-        end,
-    })
-end
-
-function SettingsUI:_openAgeSpin()
-    UIManager:show(SpinWidget:new{
-        title_text      = _("Max cache age (days)"),
-        info_text       = _("Show stale-cache prompt after this many days without a refresh.\n0 = never expire automatically."),
-        value           = self.s.max_cache_age_days,
-        value_min       = 0,
-        value_max       = 365,
-        value_step      = 1,
-        value_hold_step = 7,
-        default_value   = 30,
-        callback = function(spin)
-            self.s.max_cache_age_days = spin.value
-            Config.saveArticleSettings(self.s)
-            self.age_val:setText(ageText(spin.value))
-            self.rows_group:resetLayout()
-            UIManager:setDirty(self, function() return "ui", self.dimen end)
-        end,
-    })
-end
-
-function SettingsUI:_openCardFontSpin()
-    UIManager:show(SpinWidget:new{
-        title_text      = "卡片字号",
-        info_text       = _("Base font size for article cards in the feed list"),
-        value           = self.s.card_font_size,
-        value_min       = 10,
-        value_max       = 22,
-        value_step      = 1,
-        value_hold_step = 2,
-        default_value   = 14,
-        callback = function(spin)
-            self.s.card_font_size = spin.value
-            Config.saveArticleSettings(self.s)
-            self.card_font_val:setText(tostring(spin.value))
-            self.rows_group:resetLayout()
-            UIManager:setDirty(self, function() return "ui", self.dimen end)
-        end,
-    })
-end
-
-function SettingsUI:_toggleThumbnails()
-    self.s.thumbnails_enabled = not self.s.thumbnails_enabled
-    Config.saveArticleSettings(self.s)
-    self.thumb_val:setText(self.s.thumbnails_enabled and _("On") or _("Off"))
-    self.rows_group:resetLayout()
-    UIManager:setDirty(self, function() return "ui", self.dimen end)
-end
-
-function SettingsUI:_toggleArticleImages()
-    self.s.article_images_enabled = not self.s.article_images_enabled
-    Config.saveArticleSettings(self.s)
-    self.art_img_val:setText(self.s.article_images_enabled and _("On") or _("Off"))
-    self.rows_group:resetLayout()
-    UIManager:setDirty(self, function() return "ui", self.dimen end)
-end
-
-function SettingsUI:_toggleFulltext()
-    self.s.fulltext_enabled = not self.s.fulltext_enabled
-    Config.saveArticleSettings(self.s)
-    self.ft_val:setText(self.s.fulltext_enabled and _("On") or _("Off"))
-    self.rows_group:resetLayout()
-    UIManager:setDirty(self, function() return "ui", self.dimen end)
-end
-
-function SettingsUI:_toggleCustomDns()
-    self.s.custom_dns = not self.s.custom_dns
-    Config.saveArticleSettings(self.s)
-    self.dns_val:setText(self.s.custom_dns and _("On") or _("Off"))
-    self.rows_group:resetLayout()
-    UIManager:setDirty(self, function() return "ui", self.dimen end)
-end
-
-function SettingsUI:_editFulltextUrl()
-    local dialog
-    dialog = InputDialog:new{
-        title      = _("Extraction service URL"),
-        input      = self.s.fulltext_url,
-        input_hint = DEFAULT_FT_URL,
-        buttons    = {
-            {
-                {
-                    text     = _("Cancel"),
-                    id       = "close",
-                    callback = function()
-                        UIManager:close(dialog)
-                    end,
-                },
-                {
-                    text     = _("Restore default"),
-                    callback = function()
-                        self.s.fulltext_url = DEFAULT_FT_URL
-                        Config.saveArticleSettings(self.s)
-                        self.ft_url_val:setText(_("Default"))
-                        self.rows_group:resetLayout()
-                        UIManager:setDirty(self, function() return "ui", self.dimen end)
-                        UIManager:close(dialog)
-                    end,
-                },
-                {
-                    text      = _("Save"),
-                    is_enter_default = true,
-                    callback  = function()
-                        local val = dialog:getInputText()
-                        if val and val ~= "" then
-                            self.s.fulltext_url = val
-                            Config.saveArticleSettings(self.s)
-                            self.ft_url_val:setText(
-                                val == DEFAULT_FT_URL and _("Default") or _("Custom"))
-                            self.rows_group:resetLayout()
-                            UIManager:setDirty(self, function() return "ui", self.dimen end)
-                        end
-                        UIManager:close(dialog)
-                    end,
-                },
-            },
-        },
-    }
-    UIManager:show(dialog)
-    dialog:onShowKeyboard()
-end
-
-function SettingsUI:onClose()
-    UIManager:close(self)
-end
-
--- Called by UIManager after the widget is removed from the stack.
--- Forces a repaint of the area behind the popup so the article list
--- is restored cleanly without leaving ghost pixels.
-function SettingsUI:onCloseWidget()
-    UIManager:setDirty(nil, function()
-        return "ui", self.dimen
-    end)
-    if self.on_close then self.on_close() end
-end
-
-return SettingsUI
+return M

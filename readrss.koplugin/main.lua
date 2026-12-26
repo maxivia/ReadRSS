@@ -5,6 +5,7 @@ local _ = require("readrss/ui/zh")
 local Dispatcher = require("dispatcher")
 local Diagnostic = require("readrss/data/diagnostic")
 local Memory = require("readrss/data/memory")
+local active_view
 
 local QuickRSS = WidgetContainer:extend{
     name = "readrss",
@@ -24,7 +25,7 @@ function QuickRSS:_legacyEnabled()
 end
 
 function QuickRSS:init()
-    Diagnostic.stage("ReadRSS 1.0.4: init",true)
+    Diagnostic.stage("ReadRSS 1.0.5: init",true)
     self._legacy_active = self:_legacyEnabled()
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
@@ -48,14 +49,26 @@ function QuickRSS:onDispatcherRegisterActions()
 end
 
 function QuickRSS:_open(today)
+    -- One live ReadRSS view across dispatcher shortcuts and plugin instances.
+    -- A second in-memory cache could overwrite newer article flags on close.
+    if active_view and not active_view._closed then
+        if not active_view._reading and active_view.filter_today~=today and active_view._switchView then
+            active_view:_switchView(today)
+        end
+        return
+    end
     Memory.collect()
     Diagnostic.stage("open requested; "..Memory.describe())
     local ok, err=xpcall(function()
         local QuickRSSUI = require("readrss/ui/feed_view")
         Diagnostic.stage("feed module loaded")
-        local widget=QuickRSSUI:new{start_today=today,safe_thumbnails=false}
+        local widget
+        widget=QuickRSSUI:new{start_today=today,safe_thumbnails=false,on_closed=function()
+            if active_view==widget then active_view=nil end
+        end}
         Diagnostic.stage("widget constructed")
         UIManager:show(widget)
+        active_view=widget
         Diagnostic.stage("UIManager show returned")
     end, Diagnostic.trace)
     if not ok then

@@ -25,15 +25,13 @@ function Scan.start(owner,feeds,settings,callback,config,all_feeds,alternate_onl
         local host=Network.host(url)
         local is_hub=Hub.match(state.hub,feed.url)~=nil
         local function submit()
-        Worker:submit(owner,1,is_hub and 35 or 18,function()
+        Worker:submit(owner,1,alternate_only and 35 or Network.FEED_WORKER,function()
             -- After this host returns HTTP 429, do not keep hitting it.
             if not is_hub and host and state.limited[host] then return {deferred=true} end
-            if settings and settings.custom_dns then
-                pcall(function() require("readrss/lib/dns").install() end)
-            end
+            Network.applyCustomDNS(settings)
             if is_hub then
                 return Hub.run(state.hub,feed,function(candidate)
-                    return Parser.probeFeed(candidate,{block=4,total=9,limit=8*1024*1024})
+                    return Parser.probeFeed(candidate,alternate_only and {block=4,total=9,limit=8*1024*1024} or nil)
                 end,alternate_only)
             end
             return Parser.probeFeed(feed)

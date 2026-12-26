@@ -6,10 +6,9 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 
 ## Downloads
 
-- [Stable v1.0.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4)
-- [Stable ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4/readrss.koplugin-v1.0.4.zip)
-- [Latest test build v1.0.5-test.5](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.5)
-- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.5/readrss.koplugin-v1.0.5-test.5.zip)
+- [Stable v1.0.5](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5)
+- [Stable ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5/readrss.koplugin-v1.0.5.zip)
+- [Previous stable v1.0.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4)
 
 ## Features
 
@@ -17,6 +16,13 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 - Clean card layout and article typography optimized for e-ink.
 - Page-turn volume keys, customizable title and body fonts, lazy-loaded images, reading history and favorites.
 - Chinese UI, SimpleUI shortcuts, and independent settings and subscription storage.
+
+## New in v1.0.5 (stable)
+
+- Fixed full-screen ReadRSS main menu with five actions; no moveable popup. Child pages return to the existing parent.
+- Refresh Results → Unsubscribe failed feeds: choose one feed and confirm. Removes only the selected subscription URL, with downloaded articles, favorites and refresh history retained.
+- Includes all v1.0.5 pre-release improvements: simplified settings, live refresh results, RSSHub instance selection and local reachability, per-feed diagnostics and local parameter history.
+- 70 Lua files checked; 31 unit and 50 simulated integration checks passed. The new UI still needs physical BOOX verification.
 
 ## New in v1.0.5-test.5 (pre-release)
 

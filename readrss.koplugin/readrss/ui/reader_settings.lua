@@ -67,6 +67,7 @@ end
 local ReaderSettingsUI = InputContainer:extend{
     name      = "quickrss_reader_settings",
     on_change = nil,   -- function(prefs) – called when any setting changes
+    on_close = nil,
 }
 
 local function spacingText(v) return string.format("%.1f", v / 10) end
@@ -87,7 +88,7 @@ function ReaderSettingsUI:init()
     -- ── Title bar ─────────────────────────────────────────────────────────────
     local title_bar = TitleBar:new{
         width            = popup_w,
-        title            = Icons.SETTINGS .. "  " .. _("Reader Settings"),
+        title            = Icons.SETTINGS .. "  阅读排版",
         with_bottom_line = true,
         close_callback   = function() self:onClose() end,
         show_parent      = self,
@@ -119,6 +120,7 @@ function ReaderSettingsUI:init()
 
     -- ── Four rows ────────────────────────────────────────────────────────────
     local row_font = makeRow(Icons.FONT .. "  " .. _("Font"), self.font_val, function()
+        local font_dialog
         local fonts = scanFonts()
         local buttons = {}
         for _, font in ipairs(fonts) do
@@ -127,7 +129,7 @@ function ReaderSettingsUI:init()
             local path  = font.path   -- capture for closure
             local name  = font.name
             table.insert(buttons, {{ text = label, callback = function()
-                UIManager:close(font_dialog)  -- luacheck: ignore (forward ref)
+                UIManager:close(font_dialog)
                 self.s.font_file = path
                 Config.saveReaderSettings(self.s)
                 self.font_val:setText(name)
@@ -204,6 +206,19 @@ function ReaderSettingsUI:init()
         })
     end)
 
+    local card_val=TextWidget:new{text=tostring(Config.getArticleSettings().card_font_size),face=VALUE_FACE}
+    local row_card=makeRow(Icons.FONT.."  列表字号",card_val,function()
+        UIManager:show(SpinWidget:new{title_text="列表字号",value=Config.getArticleSettings().card_font_size,
+            value_min=10,value_max=22,value_step=1,value_hold_step=2,default_value=14,
+            callback=function(spin)
+                local settings=Config.getArticleSettings()
+                settings.card_font_size=spin.value;Config.saveArticleSettings(settings)
+                card_val:setText(tostring(spin.value));self.rows_group:resetLayout()
+                UIManager:setDirty(self,function()return "ui",self.dimen end)
+                if self.on_change then self.on_change(self.s) end
+            end})
+    end)
+
     local function sep()
         return LineWidget:new{
             background = Blitbuffer.COLOR_LIGHT_GRAY,
@@ -221,10 +236,12 @@ function ReaderSettingsUI:init()
         CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row_title_size },
         sep(),
         CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row_spacing },
+        sep(),
+        CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row_card },
     }
 
     -- ── Popup frame (height computed from content) ─────────────────────────────
-    local rows_content_h = ROW_H * 4 + Size.line.thin * 3
+    local rows_content_h = ROW_H * 5 + Size.line.thin * 4
     local popup_h        = title_bar_h + rows_content_h + 2 * Size.border.window
 
     local popup = FrameContainer:new{
@@ -259,6 +276,7 @@ function ReaderSettingsUI:onCloseWidget()
     UIManager:setDirty(nil, function()
         return "ui", self.dimen
     end)
+    if self.on_close then self.on_close() end
 end
 
 return ReaderSettingsUI

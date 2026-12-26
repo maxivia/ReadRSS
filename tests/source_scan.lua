@@ -2,7 +2,7 @@ package.path="readrss.koplugin/?.lua;"..package.path
 local queue={}
 local calls=0
 package.loaded["readrss/data/worker"]={submit=function(_,owner,priority,timeout,task,callback)
-    assert(priority==1 and (timeout==18 or timeout==35))
+    assert(priority==1 and (timeout==32 or timeout==35))
     queue[#queue+1]={task=task,callback=callback}
 end}
 package.loaded["readrss/data/parser"]={probeFeed=function(f)

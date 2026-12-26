@@ -55,7 +55,7 @@ local Config = {}
 function Config.getFeeds()
     -- Primary source: OPML file (editable on the computer)
     local feeds = OPML.read()
-    if feeds and #feeds > 0 then return feeds end
+    if feeds then return feeds end
 
     -- One-time migration: if the old quickrss.lua has feeds, move them to OPML
     -- and remove from the Lua settings so this path is never taken again.
@@ -162,38 +162,36 @@ local Instances=require("readrss/data/instance_settings")
 function Config.getHubProfiles()
     local saved=settings():readSetting("hub_profiles")
     local result,seen={},{}
+    local enabled=false
     for _,row in ipairs(type(saved)=="table" and saved or {}) do
         if type(row)=="table" then
             local base=Instances.normalise(row.base)
             if base and not seen[base] and #result<16 then
                 seen[base]=true
-                result[#result+1]={base=base,ssid=Instances.ssid(row.ssid),reachable=row.reachable==true}
+                -- Keep the saved address, not the removed Wi-Fi-name rule.
+                -- Never broaden a name-only binding into an automatic probe.
+                local reachable=row.reachable==true and not row.ssid and not enabled
+                if reachable then enabled=true end
+                result[#result+1]={base=base,reachable=reachable==true}
             end
         end
     end
     return result
 end
-function Config.saveHubProfile(base,ssid,reachable)
+function Config.saveHubProfile(base,reachable)
     base=Instances.normalise(base)
     if not base then return nil,"请输入有效的 HTTP 或 HTTPS 实例地址" end
-    if ssid and ssid~="" then
-        ssid=Instances.ssid(ssid)
-        if not ssid then return nil,"Wi-Fi 名称无效" end
-    else ssid=nil end
     local profiles=Config.getHubProfiles()
     local found
     for _,p in ipairs(profiles) do
         if p.base==base then found=p
-        else
-            if ssid and p.ssid==ssid then p.ssid=nil end
-            if reachable then p.reachable=false end
-        end
+        elseif reachable==true then p.reachable=false end
     end
     if not found then
         if #profiles>=16 then return nil,"最多保存 16 个自定义实例" end
         found={base=base};profiles[#profiles+1]=found
     end
-    found.ssid=ssid;found.reachable=reachable==true and not ssid
+    found.reachable=reachable==true
     settings():saveSetting("hub_profiles",profiles):flush()
     return true
 end
@@ -204,7 +202,9 @@ function Config.removeHubProfile(base)
     if settings():readSetting("hub_selection")==base then Config.saveHubSelection("https://rsshub.app") end
 end
 function Config.getHubSelection()
-    local choice=Instances.normalise(settings():readSetting("hub_selection"))
+    local saved=settings():readSetting("hub_selection")
+    if saved=="original" then return saved end
+    local choice=Instances.normalise(saved)
     if choice then
         -- Retain an explicitly selected instance even if its official listing
         -- later changes; never silently choose a different public host.
@@ -213,6 +213,10 @@ function Config.getHubSelection()
     return "https://rsshub.app"
 end
 function Config.saveHubSelection(choice)
+    if choice=="original" then
+        settings():saveSetting("hub_selection",choice):flush()
+        return true
+    end
     choice=Instances.normalise(choice)
     if not choice then return nil,"实例地址无效" end
     local valid=require("readrss/data/public_instances").known()[choice]
@@ -232,5 +236,12 @@ function Config.saveHubLastAttempt(day)
 end
 function Config.saveHubInstance(base)
     settings():saveSetting("hub_instance",base):flush()
+end
+-- Only used by RSSHub catalog UI; stored in the existing local settings file.
+function Config.getHubParamHistory()
+    return require("readrss/data/route_values").clean(settings():readSetting("hub_param_history"))
+end
+function Config.saveHubParamHistory(values)
+    settings():saveSetting("hub_param_history",require("readrss/data/route_values").clean(values)):flush()
 end
 return Config

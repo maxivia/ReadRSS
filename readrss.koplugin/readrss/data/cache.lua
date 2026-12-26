@@ -123,7 +123,7 @@ function Cache.saveArticles(articles)
             if offloaded and not art._body_pin then Cache.releaseBody(art) end
         end
     end
-    settings():saveSetting("articles",index):flush()
+    return settings():saveSetting("articles",index):flush()
 end
 
 -- Copying the legacy quickrss folder to readrss is a manual operation. A copied
