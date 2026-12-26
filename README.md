@@ -1,7 +1,17 @@
 # ReadRSS
 
+## v1.0.4-test.1 · 公共实例与刷新历史（预发行）
+
+RSSHub 中心可以检测已订阅的全部源，也可从刷新结果单独检测失败源。检测直接读取 RSS/Atom，显示可用、失败和因限流暂未检测的分类；空订阅仍算可用。不会下载全文或图片，不改变原订阅、收藏和缓存。只有已识别的 RSSHub 实例路由才参与自动切换；普通 RSS/Atom 及携带未知或敏感参数的 URL 原样读取。公共实例取自 [RSSHub 官方文档源文件](https://github.com/RSSNext/rsshub-docs/blob/main/.vitepress/theme/components/InstanceList.vue)，包含官方演示实例和社区公开实例，不含 Folo 内部实例。每日首次使用自动更新，失败保留上次有效列表；内置 19 个地址作为离线快照。每次 RSSHub 刷新先在设备网络上并发有限地检查健康接口，再按延迟和实际 RSS 返回情况选用同一路由的可用实例；普通 RSS、私人实例或敏感 URL 不参与。RSSHub 中心提供公共实例检测、结果及手动更新列表。不永久改写 OPML，不自动发现任意第三方服务。
+
+刷新结果保留最近 10 次已完成刷新记录（时间、成功及失败数、实际切换情况和失败详情），重启后可查看。可以从任意记录检查仍在订阅列表里的失败源，并单独或批量检测公共 RSSHub 的其他可用实例；只验证同一路由的备用地址，显示完整可用路径，不永久改写订阅。订阅管理显示公共 RSSHub、私有 RSSHub、普通 RSS 或需保留原址的 RSSHub 标识。
+
+此版本为测试版；Lua 语法、单元与模拟回归通过，尚待 BOOX 真机网络验证。升级保留 readrss 数据目录，不需要重新导入订阅。
+
 面向 KOReader 与电子墨水屏的中文 RSS 阅读器，基于 [QuickRSS](https://github.com/qewer33/quickrss.koplugin) 的 MIT 开源代码独立优化。非原项目、KOReader 或 RSSHub 官方产品。
 
+> **最新测试版：** [v1.0.4-test.1 下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4-test.1) · [ZIP 安装包](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4-test.1/readrss.koplugin-v1.0.4-test.1.zip)
+>
 > **最新正式版：** [v1.0.3 下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.3) · [ZIP 安装包](https://github.com/maxivia/ReadRSS/releases/download/v1.0.3/readrss.koplugin-v1.0.3.zip)
 
 ## v1.0.3 正式版 · 2026-12-25

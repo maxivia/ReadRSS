@@ -3,6 +3,9 @@ local Catalog=require("readrss/data/catalog")
 local Config=require("readrss/data/config")
 local Parser=require("readrss/data/parser")
 local Worker=require("readrss/data/worker")
+local SourceScan=require("readrss/data/source_scan")
+local Hub=require("readrss/data/hub_failover")
+local Public=require("readrss/data/public_instances")
 local UIManager=require("ui/uimanager")
 local Menu=require("ui/widget/menu")
 local InputDialog=require("ui/widget/inputdialog")
@@ -25,9 +28,19 @@ local Controller={}
 Controller.__index=Controller
 local function toast(text) UIManager:show(Notification:new{text=text}) end
 local function nameOf(r) return r.site.." · "..r.name end
+local function currentFailures(failed)
+    local existing={}
+    for _,f in ipairs(Config.getFeeds()) do existing[f.url]=f end
+    local out={}
+    for _,f in ipairs(failed or {}) do
+        if existing[f.url] then out[#out+1]=existing[f.url] end
+    end
+    return out
+end
 function Controller:_close()
     self.closed=true
     Worker:cancel(self)
+    if self.scan_owner then Worker:cancel(self.scan_owner);self.scan_owner=nil end
     if self.changed and self.on_change then self.on_change() end
 end
 function Controller:_menu(title,items,back,kind)
@@ -59,6 +72,28 @@ function Controller:_rootItems()
         {text=self.updating and "正在自动更新目录…" or "更新官方目录",mandatory=updated,
             callback=function() self:_root();self:_refresh(true) end},
     }
+    rows[#rows+1]={text="检测当前网络可用源",mandatory="已订阅",callback=function()
+        self:_scan(Config.getFeeds())
+    end}
+    if self.failed_feeds and #self.failed_feeds>0 then
+        rows[#rows+1]={text="检测上次失败源",mandatory=tostring(#self.failed_feeds),callback=function()
+            self:_scan(currentFailures(self.failed_feeds))
+        end}
+    end
+    local eligible=Hub.eligible(currentFailures(self.failed_feeds))
+    if #eligible>0 then
+        rows[#rows+1]={text="检查失败 RSSHub 的备用路径",mandatory=tostring(#eligible),
+            callback=function() self:_scan(eligible,true) end}
+    end
+    if self.scan_result then
+        rows[#rows+1]={text="最近检测结果",mandatory=self.scan_result.available.."/"..self.scan_result.total,
+            callback=function() self:_scanResults(self.scan_result) end}
+    end
+    rows[#rows+1]={text="检测公共实例",mandatory=tostring(#Public.list()),callback=function() self:_publicScan(false) end}
+    if self.public_result then
+        rows[#rows+1]={text="公共实例检测结果",mandatory=self.public_result.available.."/"..self.public_result.total,
+            callback=function()self:_publicResults(self.public_result)end}
+    end
     local counts=Catalog.categories(self.data.entries)
     local seen={}
     local function add(c)
@@ -77,6 +112,73 @@ end
 function Controller:_root()
     local title="RSSHub 订阅中心"
     self:_menu(title,self:_rootItems(),nil,"root")
+end
+function Controller:_scan(feeds,alternate_only)
+    if alternate_only then feeds=Hub.eligible(feeds) end
+    if #feeds==0 then self:_root();toast("没有需要检测的订阅源");return end
+    if not NetworkMgr:isConnected() then self:_root();toast("当前网络未连接");return end
+    local owner={}
+    self.scan_owner=owner
+    local function cancel()
+        if self.scan_owner==owner then self.scan_owner=nil;Worker:cancel(owner) end
+        self:_root()
+    end
+    local function progress(state)
+        return {
+            {text="已检测 "..state.done.." / "..state.total},
+            {text="可用 "..state.available.." · 失败 "..state.failed.." · 暂未检测 "..state.untested},
+            {text="仅检测 RSS 内容，不加载正文或图片"},
+            {text="停止检测",callback=cancel},
+        }
+    end
+    local title=alternate_only and "检查 RSSHub 备用路径" or "当前网络检测"
+    self:_menu(title,progress({done=0,total=#feeds,available=0,failed=0,untested=0}),cancel,"scan")
+    SourceScan.start(owner,feeds,Config.getArticleSettings(),function(state)
+        if self.closed or self.scan_owner~=owner then return end
+        if state.done==state.total then
+            self.scan_owner=nil
+            self.scan_result=state
+            if self.menu then UIManager:close(self.menu);self.menu=nil end
+            self:_scanResults(state)
+        elseif state.done%3==0 and self.menu and self.menu.switchItemTable then
+            self.menu:switchItemTable(title,progress(state))
+        end
+    end,Config,Config.getFeeds(),alternate_only)
+end
+function Controller:_scanResults(state)
+    local rows={
+        {text="可用 "..state.available.." · 失败 "..state.failed.." · 暂未检测 "..state.untested},
+        {text="检测时间",mandatory=os.date("%H:%M",state.checked_at or os.time())},
+    }
+    state.checked_at=state.checked_at or os.time()
+    local switched=0
+    for _,r in ipairs(state.results) do if r.switched then switched=switched+1 end end
+    if switched>0 then rows[#rows+1]={text=state.alternate_only and "确认可切换 RSSHub 实例" or "已自动切换 RSSHub 实例",mandatory=tostring(switched)} end
+    local retry={}
+    for _,r in ipairs(state.results) do
+        if r.status~="available" then retry[#retry+1]=r.feed end
+    end
+    if #retry>0 then
+        rows[#rows+1]={text="重新检测未通过的源",callback=function() self:_scan(currentFailures(retry),state.alternate_only) end}
+    end
+    rows[#rows+1]={text="返回订阅中心",callback=function() self:_root() end}
+    for _,status in ipairs({"failed","untested","available"}) do
+        for _,r in ipairs(state.results) do
+            if r.status==status then
+                local row=r
+                rows[#rows+1]={text=row.feed.name,mandatory=status=="available" and (row.switched and (state.alternate_only and "可切换" or "已切换") or "可用") or (status=="failed" and "失败" or "未测"),
+                    callback=function()
+                        self:_scanResults(state)
+                        local lines={row.detail,"原订阅："..row.feed.url}
+                        if row.switched and row.alternate_url then lines[#lines+1]="可用路径："..row.alternate_url end
+                        for _,a in ipairs(row.attempts or {}) do lines[#lines+1]=a.base.."："..a.detail end
+                        lines[#lines+1]="此结果仅反映当前网络，不会修改订阅。"
+                        UIManager:show(TextViewer:new{title=row.feed.name,text=table.concat(lines,"\n\n")})
+                    end}
+            end
+        end
+    end
+    self:_menu(state.alternate_only and "备用路径检测结果" or "网络检测结果",rows,function() self:_root() end,"scan_results")
 end
 function Controller:_refresh(force)
     if self.closed or self.updating then return end
@@ -111,11 +213,64 @@ function Controller:_instance()
                 local base=Catalog.normaliseBase(dialog:getInputText())
                 if not base then toast("请输入有效的 HTTP 或 HTTPS 实例地址");return end
                 Config.saveHubInstance(base);UIManager:close(dialog);self:_root()
-                toast("仅对今后添加的订阅生效，旧订阅不变")
+                toast("已设置新增订阅实例；公共实例自动选择，原订阅不变")
             end},
         }},
     }
     UIManager:show(dialog);dialog:onShowKeyboard()
+end
+function Controller:_publicScan(force)
+    if not NetworkMgr:isConnected() then self:_root();toast("当前网络未连接");return end
+    local owner={}
+    self.scan_owner=owner
+    local function cancel()
+        if self.scan_owner==owner then self.scan_owner=nil;Worker:cancel(owner) end
+        self:_root()
+    end
+    local function rows(state)
+        return {
+            {text="正在检测公共实例 "..state.done.." / "..state.total},
+            {text="可连接 "..state.available},
+            {text="以文石当前网络为准；不加载任何文章"},
+            {text="停止检测",callback=cancel},
+        }
+    end
+    self:_menu("RSSHub 公共实例检测",rows({done=0,total=#Public.list(),available=0}),cancel,"public_scan")
+    Public.scan(owner,function(state)
+        if self.closed or self.scan_owner~=owner then return end
+        self.scan_owner=nil;self.public_result=state
+        if self.menu then UIManager:close(self.menu);self.menu=nil end
+        self:_publicResults(state)
+    end,function(state)
+        if self.closed or self.scan_owner~=owner then return end
+        if state.done%3==0 and self.menu and self.menu.switchItemTable then
+            self.menu:switchItemTable("RSSHub 公共实例检测",rows(state))
+        end
+    end,force)
+end
+function Controller:_publicResults(state)
+    local rows={
+        {text="当前网络可连接 "..state.available.." / "..state.total},
+        {text="官方实例列表",mandatory=Public.date()},
+        {text="重新扫描",callback=function()self:_publicScan(false)end},
+        {text="更新官方实例列表并扫描",callback=function()self:_publicScan(true)end},
+        {text="返回订阅中心",callback=function() self:_root()end},
+    }
+    if state.update_err then rows[#rows+1]={text="列表更新失败，已使用上次有效列表"} end
+    for _,r in ipairs(state.ranked) do
+        rows[#rows+1]={text=r.base:gsub("^https://",""),mandatory=tostring(r.ms).." ms"}
+    end
+    for _,r in ipairs(state.results) do
+        if not r.ok then
+            local row=r
+            rows[#rows+1]={text=row.base:gsub("^https://",""),mandatory="未连通",callback=function()
+                self:_publicResults(state)
+                local detail=require("readrss/data/network").describeError(row.error)
+                UIManager:show(TextViewer:new{title=row.base,text=detail.."\n\n这里只检查实例连通性，具体新闻路由还需实际读取 RSS。"})
+            end}
+        end
+    end
+    self:_menu("公共实例检测结果",rows,function()self:_root()end,"public_results")
 end
 function Controller:_searchDialog()
     local dialog
@@ -198,16 +353,30 @@ function Controller:_test(name,url,back)
         Worker:cancel(owner);UIManager:close(dialog);back()
     end}}}}
     UIManager:show(dialog)
-    Worker:submit(owner,3,20,function()
-        local a,err=Parser.fetchFeed({name=name,url=url},1000)
+    local ctx=Hub.context()
+    local feed={name=name,url=url}
+    local is_public=Hub.match(ctx,url)~=nil
+    local function submit()
+    Worker:submit(owner,3,is_public and 35 or 20,function()
+        if is_public then
+            local result=Hub.run(ctx,feed,function(candidate)
+                return Parser.probeFeed(candidate,{block=4,total=9,limit=8*1024*1024})
+            end)
+            if not result.value then return nil,result.err end
+            return {count=result.value.count,base=result.base}
+        end
+        local a,err=Parser.probeFeed(feed)
         if not a then return nil,err end
-        return #a
-    end,function(count,err)
+        return {count=a.count}
+    end,function(result,err)
+        local count=result and result.count
         if self.closed then return end
         UIManager:close(dialog)
         if count==nil then toast("测试失败："..tostring(err));back();return end
         local confirm
-        confirm=ButtonDialog:new{dismissable=false,title=count>0 and ("测试成功 · "..count.." 篇可读文章") or "订阅有效，暂时没有可读文章",
+        local detail=count>0 and ("测试成功 · "..count.." 篇文章") or "订阅有效，暂时没有可读文章"
+        if result.base then detail=detail.."\n使用 "..result.base end
+        confirm=ButtonDialog:new{dismissable=false,title=detail,
             buttons={{{text="取消",callback=function()UIManager:close(confirm);back()end},
                       {text="添加订阅",callback=function()
                         UIManager:close(confirm)
@@ -217,11 +386,15 @@ function Controller:_test(name,url,back)
                       end}}}}
         UIManager:show(confirm)
     end)
+    end
+    if is_public then Hub.prepare(owner,ctx,function()submit()end) else submit() end
 end
 local UI={}
-function UI.open(on_change)
-    local c=setmetatable({data=Catalog.load(),on_change=on_change},Controller)
-    c:_root();c:_refresh(false)
+function UI.open(on_change,failed_feeds,scan_failed)
+    local c=setmetatable({data=Catalog.load(),on_change=on_change,failed_feeds=failed_feeds},Controller)
+    if scan_failed=="instances" then c:_publicScan(false)
+    elseif scan_failed=="alternatives" then c:_scan(currentFailures(failed_feeds),true)
+    elseif scan_failed then c:_scan(currentFailures(failed_feeds)) else c:_root();c:_refresh(false) end
     return c
 end
 return UI

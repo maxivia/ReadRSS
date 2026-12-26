@@ -148,9 +148,13 @@ end
 function Config.getHubInstance()
     local saved=settings():readSetting("hub_instance")
     if type(saved)=="string" and saved~="" then return saved end
+    local list=require("readrss/data/public_instances").list()
     for _,f in ipairs(Config.getFeeds()) do
+        for _,base in ipairs(list) do
+            if f.url:sub(1,#base+1)==base.."/" then return base end
+        end
         local base=f.url:match("^(https?://[^/]+)")
-        if base and (base:lower():find("rsshub",1,true) or base:find(":1200",1,true)) then return base end
+        if base and base:find(":1200",1,true) then return base end
     end
     return "https://rsshub.app"
 end

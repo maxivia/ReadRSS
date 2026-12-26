@@ -10,6 +10,7 @@ local Blitbuffer          = require("ffi/blitbuffer")
 local Button              = require("ui/widget/button")
 local CenterContainer     = require("ui/widget/container/centercontainer")
 local Config              = require("readrss/data/config")
+local Hub                 = require("readrss/data/hub_failover")
 local Icons               = require("readrss/ui/icons")
 local Device              = require("device")
 local Font                = require("ui/font")
@@ -144,6 +145,8 @@ function FeedListUI:_populateFeeds()
     self.feed_list:resetLayout()
 
     local feeds = Config.getFeeds()
+    self._hub_types=Hub.context()
+    self._hub_custom=Config.getHubInstance and Config.getHubInstance()
 
     if #feeds == 0 then
         table.insert(self.feed_list, CenterContainer:new{
@@ -219,7 +222,7 @@ function FeedListUI:_makeFeedRow(feed, index)
             },
             VerticalSpan:new{ width = math.floor(PAD / 2) },
             TextBoxWidget:new{
-                text          = feed.url,
+                text          = Hub.typeLabel(self._hub_types or Hub.context(),feed.url,self._hub_custom).." · "..feed.url,
                 face          = URL_FACE,
                 width         = text_w,
                 height        = Screen:scaleBySize(20),

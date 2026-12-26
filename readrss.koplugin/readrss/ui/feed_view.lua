@@ -42,6 +42,8 @@ local Diagnostic = require("readrss/data/diagnostic")
 local Memory = require("readrss/data/memory")
 local Date = require("readrss/data/date")
 local Network = require("readrss/data/network")
+local Hub = require("readrss/data/hub_failover")
+local History = require("readrss/data/refresh_history")
 local parseDate = Date.parse
 
 -- Sort articles newest-first by parsed date.  Articles without a parseable
@@ -242,6 +244,7 @@ end
 function QuickRSSUI:_title()
     local st=self._refresh
     if st then
+        if st.hub_scanning then return Icons.FEEDS.." 检测公共实例 "..st.hub_scanning.done.."/"..st.hub_scanning.total end
         return Icons.FEEDS.." 更新 "..st.done.."/"..st.total.." · "..(st.source or "全部")
     end
     local prompt=PullRefresh.title(self._pull_stage,self.filter_feed)
@@ -369,9 +372,10 @@ function QuickRSSUI:_fetch(retry_only, source)
     if self._closed or self._refresh then return end
     local feeds
     if retry_only then
-        local last=self._last_refresh
-        feeds=last and last.failed_feeds or {}
+        local last=self._last_refresh or History.load()[1]
+        feeds=History.currentFailures(last,Config.getFeeds())
         source=last and last.source
+        if source and #feeds==1 then source=feeds[1].name end
     else
         feeds=Config.getFeeds()
     end
@@ -388,6 +392,9 @@ function QuickRSSUI:_fetch(retry_only, source)
         return
     end
     local state={done=0, failed=0, total=#feeds, dirty=0, errors={},failed_feeds={},limited_hosts={},source=source}
+    state.hub=Hub.context()
+    state.switched={}
+    state.started_at=os.time()
     self:_clearPull(true)
     self._refresh=state
     self:_updateTitle()
@@ -398,20 +405,40 @@ function QuickRSSUI:_fetch(retry_only, source)
     local function launch()
         if self._closed or self._refresh~=state or state.launched then return end
         state.launched=true
+        local hub_jobs={}
         for _, entry in ipairs(feeds) do
             local feed={name=entry.name,url=entry.url}
             local host=Network.host(feed.url:match("^https?://") and feed.url or ("https://"..feed.url))
             local attempt=0
+            local is_hub=Hub.match(state.hub,feed.url)~=nil
             local function submit()
             attempt=attempt+1
-            Worker:submit(state, 1, 18, function()
-                if host and state.limited_hosts[host] then return nil,"HTTP 429 · 同一服务器已限流，本轮跳过" end
+            Worker:submit(state, 1, is_hub and 35 or 18, function()
+                if not is_hub and host and state.limited_hosts[host] then return nil,"HTTP 429 · 同一服务器已限流，本轮跳过" end
                 if settings.custom_dns then pcall(function() require("readrss/lib/dns").install() end) end
+                if is_hub then
+                    return Hub.run(state.hub,feed,function(candidate)
+                        return Parser.fetchFeed(candidate,settings.items_per_feed,{block=4,total=9})
+                    end)
+                end
                 return Parser.fetchFeed(feed,settings.items_per_feed)
             end,function(articles,err)
                 if self._closed or self._refresh~=state then return end
-                if not articles and type(err)=="string" and err:match("^HTTP 429") and host then state.limited_hosts[host]=true end
-                if not articles and attempt==1 and Network.retryable(err) then
+                if is_hub and articles then
+                    local result=articles
+                    Hub.apply(state.hub,result)
+                    if result.base and result.base~=result.origin then
+                        state.switched[#state.switched+1]=feed.name.." → "..result.base
+                    end
+                    articles,err=result.value,result.err
+                    if not articles and #result.attempts>1 then
+                        local details={}
+                        for _,a in ipairs(result.attempts) do details[#details+1]=a.base.."："..a.detail end
+                        err=table.concat(details,"；")
+                    end
+                end
+                if not is_hub and not articles and type(err)=="string" and err:match("^HTTP 429") and host then state.limited_hosts[host]=true end
+                if not is_hub and not articles and attempt==1 and Network.retryable(err) then
                     submit()
                     return
                 end
@@ -424,11 +451,7 @@ function QuickRSSUI:_fetch(retry_only, source)
                     state.dirty=state.dirty+1
                 else
                     state.failed=state.failed+1
-                    local detail=tostring(err)
-                    local low=detail:lower()
-                    if low:find("timed out",1,true) or low:find("timeout",1,true) then detail="网络超时 · "..detail
-                    elseif low:find("host not found",1,true) or low:find("name resolution",1,true) then detail="域名解析失败 · "..detail
-                    elseif low:find("certificate",1,true) or low:find("handshake",1,true) then detail="TLS 连接失败 · "..detail end
+                    local detail=Network.describeError(err)
                     state.errors[#state.errors+1]=feed.name..": "..detail
                     state.failed_feeds[#state.failed_feeds+1]=feed
                 end
@@ -448,6 +471,8 @@ function QuickRSSUI:_fetch(retry_only, source)
                     self._refresh=nil
                     self:_updateTitle()
                     self._last_refresh=state
+                    state.completed_at=os.time()
+                    state.history_saved=History.append(state)
                     Cache.saveArticles(self.articles)
                     if Cache.pruneOrphanedBodies then Cache.pruneOrphanedBodies(self.articles,false) end
                     if #self.articles==0 and not self._reading and not self.filter_feed then
@@ -457,7 +482,21 @@ function QuickRSSUI:_fetch(retry_only, source)
                 end
             end)
             end
-            submit()
+            if is_hub then hub_jobs[#hub_jobs+1]=submit else submit() end
+        end
+        if #hub_jobs>0 then
+            state.hub_scanning={done=0,total=#state.hub.bases}
+            self:_updateTitle()
+            Hub.prepare(state,state.hub,function(result)
+                if self._closed or self._refresh~=state then return end
+                state.hub_scanning=nil;state.hub_health=result
+                self:_updateTitle()
+                for _,submit in ipairs(hub_jobs) do submit() end
+            end,function(progress)
+                if self._closed or self._refresh~=state then return end
+                state.hub_scanning=progress
+                if progress.done%3==0 then self:_updateTitle() end
+            end)
         end
     end
     local NetworkMgr=require("ui/network/manager")
@@ -581,19 +620,18 @@ function QuickRSSUI:_openMenu()
                 end),
                 item(Icons.RESULTS,"刷新结果",function()
                     UIManager:close(dialog)
-                    local st=self._refresh or self._last_refresh
-                    local msg=st and ("完成 "..st.done.."/"..st.total.."，失败 "..st.failed) or "尚未刷新"
-                    if st and #st.errors>0 then msg=msg.."\n"..table.concat(st.errors,"\n") end
-                    local TextViewer=require("ui/widget/textviewer")
-                    UIManager:show(TextViewer:new{title="ReadRSS 刷新结果",text=msg})
+                    require("readrss/ui/refresh_history_ui").open(self)
                 end),
             },
             {
                 item(Icons.RETRY,"重试失败源",function()
                     UIManager:close(dialog)
                     if self._refresh then self:_notify("当前正在刷新")
-                    elseif self._last_refresh and #self._last_refresh.failed_feeds>0 then UIManager:nextTick(function() self:_fetch(true) end)
-                    else self:_notify("没有需要重试的源") end
+                    else
+                        local last=self._last_refresh or History.load()[1]
+                        if #History.currentFailures(last,Config.getFeeds())>0 then UIManager:nextTick(function() self:_fetch(true) end)
+                        else self:_notify("没有需要重试的源") end
+                    end
                 end),
                 item(Icons.IMAGE,self.safe_thumbnails and "恢复封面" or "暂停封面",function()
                     UIManager:close(dialog)
@@ -751,9 +789,12 @@ function QuickRSSUI:_openSettings()
     })
 end
 
-function QuickRSSUI:_openCatalog()
+function QuickRSSUI:_openCatalog(scan_failed,record)
+    if scan_failed and self._refresh then self:_notify("当前正在刷新");return end
     local CatalogUI=require("readrss/ui/catalog_ui")
-    CatalogUI.open(function() self:_stopRefresh();self:_cancelThumbs();self:_loadFromCache() end)
+    local last=record or self._last_refresh or History.load()[1]
+    local failed=History.currentFailures(last,Config.getFeeds())
+    CatalogUI.open(function() self:_stopRefresh();self:_cancelThumbs();self:_loadFromCache() end,failed,scan_failed)
 end
 
 -- Open the feed management popup.
@@ -767,7 +808,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.3\n"
+        text = "ReadRSS v1.0.4-test.1\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"
