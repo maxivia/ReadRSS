@@ -114,7 +114,7 @@ function Cache.saveArticles(articles)
             local row={}
             local offloaded=validRef(art._body_ref) and not art._body_dirty
             for k,v in pairs(art) do
-                if k~="_body_pin" and k~="_body_dirty" and k~="_sort_ts" and k~="_sort_idx"
+                if k~="_display_source" and k~="_body_pin" and k~="_body_dirty" and k~="_sort_ts" and k~="_sort_idx"
                     and not (offloaded and (k=="content" or k=="full_text")) then row[k]=v end
             end
             -- If disk is full, preserve the original inline body in the index.

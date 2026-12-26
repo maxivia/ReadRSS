@@ -27,8 +27,8 @@ local ArticleMenu = {}
 
 function ArticleMenu.show(article, articles, on_change, on_fulltext)
     local meta_parts = {}
-    if article.source and article.source ~= "" then
-        table.insert(meta_parts, article.source)
+    if (article._display_source or article.source) and (article._display_source or article.source) ~= "" then
+        table.insert(meta_parts, article._display_source or article.source)
     end
     if article.date and article.date ~= "" then
         local d = article.date:match("%a+,%s+(%d+%s+%a+%s+%d+)")

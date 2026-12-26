@@ -17,7 +17,16 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 - Page-turn volume keys, customizable title and body fonts, lazy-loaded images, reading history and favorites.
 - Chinese UI, SimpleUI shortcuts, and independent settings and subscription storage.
 
-## New in v1.0.5 (stable)
+## New in v1.0.5 (stable, revised 2026-12-27)
+
+- One authoritative subscription list: filters, refresh scopes, imports, catalog additions, and failed-source unsubscribe use the original subscription URL.
+- Unsubscribed sources and their news disappear immediately from active filters and ordinary news, even when old cache exists. Favorites, read state and refresh history are retained.
+- Distinct subscriptions with the same name stay separate, and an article shared across feeds retains its memberships without duplicate copies.
+- Recognized public RSSHub aliases are deduplicated on new imports/additions; private or authenticated URLs and previously saved subscriptions are not silently rewritten.
+- Legacy cache entries are mapped only when a unique current name matches. Ambiguous entries remain cached and are restored to active views after a matching refresh.
+- 72 Lua files syntax-checked; 32 unit and 51 simulated integration checks passed. Physical BOOX testing is pending.
+
+## v1.0.5 original release
 
 - Fixed full-screen ReadRSS main menu with five actions; no moveable popup. Child pages return to the existing parent.
 - Refresh Results → Unsubscribe failed feeds: choose one feed and confirm. Removes only the selected subscription URL, with downloaded articles, favorites and refresh history retained.

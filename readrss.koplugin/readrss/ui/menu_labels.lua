@@ -28,22 +28,9 @@ function M.tapWithoutFlash(button)
     if button.readonly~=true then return true end
 end
 
--- Current subscriptions are the primary source of filter choices. Retain
--- names from cached articles as well so offline/older content is still
--- reachable. Empty feeds (including newly added RSSHub routes) are selectable.
-function M.feedNames(feeds, articles, selected)
-    local names,seen={},{}
-    local function add(name)
-        if type(name)=="string" and name~="" and not seen[name] then
-            seen[name]=true
-            names[#names+1]=name
-        end
-    end
-    for _,feed in ipairs(feeds or {}) do add(feed.name) end
-    for _,art in ipairs(articles or {}) do add(art.source) end
-    add(selected)
-    table.sort(names)
-    return names
+-- Filter entries come exclusively from the canonical subscription index.
+function M.feedRows(index)
+    return index.rows
 end
 
 function M.footer(source,today,unread,saved,width,pad,TextWidget,face)

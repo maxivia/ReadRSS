@@ -198,10 +198,6 @@ function Catalog.buildURL(base,path)
     return base..path
 end
 function Catalog.addFeed(name,url)
-    local feeds=Config.getFeeds()
-    for _,f in ipairs(feeds) do if f.url==url then return nil,"该订阅源已存在" end end
-    feeds[#feeds+1]={name=name,url=url}
-    if not Config.saveFeeds(feeds) then return nil,"订阅文件写入失败" end
-    return true
+    return Config.addFeed(name,url)
 end
 return Catalog

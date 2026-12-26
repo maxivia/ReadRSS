@@ -20,11 +20,7 @@ function M.open(view,on_close)
     local root,details,transfer
     local function notify(s)view:_notify(s)end
     local function changed()
-        view:_stopRefresh();view:_cancelThumbs();view:_loadFromCache()
-    end
-    local function save(feeds)
-        if Config.saveFeeds(feeds) then changed();return true end
-        notify("保存订阅失败");return false
+        view:_subscriptionsChanged()
     end
     local function add()
         local d
@@ -34,10 +30,8 @@ function M.open(view,on_close)
                 local fields=d:getFields()
                 local name,url=trim(fields[1]),trim(fields[2])
                 if name=="" or not validURL(url) then notify("请输入名称和有效的 RSS 地址");return end
-                local feeds=Config.getFeeds()
-                for _,f in ipairs(feeds) do if f.url==url then notify("该订阅已存在");return end end
-                feeds[#feeds+1]={name=name,url=url}
-                if save(feeds) then UIManager:close(d);root()end
+                local ok,err=Config.addFeed(name,url)
+                if ok then changed();UIManager:close(d);root() else notify(err) end
             end}}}}
         UIManager:show(d)
     end
@@ -53,17 +47,14 @@ function M.open(view,on_close)
                 if importing then
                     local imported=OPML.read(path)
                     if not imported or #imported==0 then notify("文件不可读或没有有效订阅");return end
-                    local feeds,seen=Config.getFeeds(),{}
-                    for _,f in ipairs(feeds) do seen[f.url]=true end
-                    local count=0
+                    local valid={}
                     for _,f in ipairs(imported) do
-                        if not seen[f.url] and validURL(f.url) and trim(f.name)~="" then
-                            if #feeds>=2000 then notify("订阅数量超过 2000，未导入");return end
-                            feeds[#feeds+1]=f;seen[f.url]=true;count=count+1
-                        end
+                        if validURL(f.url) and trim(f.name)~="" then valid[#valid+1]=f end
                     end
+                    local count,err=Config.mergeFeeds(valid)
+                    if not count then notify(err);return end
                     if count==0 then notify("没有新的订阅");return end
-                    if save(feeds) then UIManager:close(d);root();notify("已合并 "..count.." 个订阅")end
+                    changed();UIManager:close(d);root();notify("已合并 "..count.." 个订阅")
                 else
                     if path==OPML.OPML_FILE then notify("这是正在使用的订阅文件，请另选导出位置");return end
                     local function export()
@@ -96,16 +87,17 @@ function M.open(view,on_close)
             Nav.row("删除订阅",nil,function()
                 detailMenu=details(feed)
                 UIManager:show(ConfirmBox:new{text="删除订阅「"..feed.name.."」？",ok_text="删除",ok_callback=function()
-                    local feeds=Config.getFeeds()
-                    for i,f in ipairs(feeds) do if f.url==feed.url then table.remove(feeds,i);break end end
-                    if save(feeds) then UIManager:close(detailMenu);root();notify("已删除订阅") end
+                    local ok,err=Config.removeFeed(feed.url)
+                    if ok then changed();UIManager:close(detailMenu);root();notify("已删除订阅")
+                    else notify(err) end
                 end})
             end),
         }
         return Nav.show("订阅详情",rows,root)
     end
     root=function()
-        local feeds=Config.getFeeds()
+        local index=Config.subscriptionIndex()
+        local feeds=index.rows
         local ctx=Hub.context(Config)
         local rows={Nav.row("添加订阅","＋",add),
             Nav.row("RSSHub 官方目录",nil,function()
@@ -114,7 +106,7 @@ function M.open(view,on_close)
             Nav.row("导入 / 导出","OPML",transfer),Nav.section("我的订阅 · "..#feeds)}
         for _,f in ipairs(feeds) do
             local feed=f
-            rows[#rows+1]=Nav.row(feed.name,Hub.match(ctx,feed.url) and "RSSHub" or
+            rows[#rows+1]=Nav.row(index.labels[feed.url],Hub.match(ctx,feed.url) and "RSSHub" or
                 (Hub.actualOrigin(ctx,feed.url) and "RSSHub · 原址" or "普通 RSS"),function()details(feed)end)
         end
         Nav.show("订阅管理",rows,on_close)

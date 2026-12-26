@@ -29,6 +29,7 @@ local Size            = require("ui/size")
 local T               = require("ffi/util").template
 local TextBoxWidget   = require("ui/widget/textboxwidget")
 local TextWidget      = require("ui/widget/textwidget")
+local SubscriptionIndex = require("readrss/data/subscription_index")
 local MenuLabels      = require("readrss/ui/menu_labels")
 local PullRefresh     = require("readrss/ui/pull_refresh")
 local TitleBar        = require("ui/widget/titlebar")
@@ -89,7 +90,7 @@ local QuickRSSUI = InputContainer:extend{
     show_page      = 1,
     articles       = {},     -- all articles (unfiltered)
     filtered       = nil,    -- filtered subset, or nil when showing all
-    filter_feed    = nil,    -- name of the active feed filter, or nil for all
+    filter_feed    = nil,    -- original URL of the active feed filter, or nil for all
     filter_unread  = false,  -- when true, show only unread articles
     filter_saved   = false,  -- when true, show only saved articles
     filter_today   = false, -- separate local-calendar-day view
@@ -276,7 +277,7 @@ function QuickRSSUI:_title()
     if progress then
         return Icons.FEEDS.." 更新中 "..progress
     end
-    local prompt=PullRefresh.title(self._pull_stage,self.filter_feed)
+    local prompt=PullRefresh.title(self._pull_stage,self:_selectedFeedName())
     if prompt then return prompt end
     return Icons.FEEDS .. (self.filter_today and " 今日新闻" or " ReadRSS")
 end
@@ -353,6 +354,35 @@ function QuickRSSUI:_switchView(today)
     self:_applyFilter(true)
 end
 
+-- All subscription-changing entry points call the same reconciliation.
+-- Do not delete cached articles/read marks/favorites on unsubscribe.
+function QuickRSSUI:_syncSubscriptions()
+    local ix=Config.subscriptionIndex()
+    self._subscription_index=ix
+    local migrated=false
+    for _,art in ipairs(self.articles or {}) do
+        if SubscriptionIndex.bindLegacy(art,ix) then migrated=true end
+    end
+    if self.filter_feed and not ix.by_url[self.filter_feed] then
+        self.filter_feed=nil
+        self.show_page=1
+    end
+    return ix,migrated
+end
+function QuickRSSUI:_selectedFeedName()
+    local ix=self._subscription_index
+    return self.filter_feed and ix and ix.labels[self.filter_feed] or nil
+end
+function QuickRSSUI:_subscriptionsChanged()
+    self:_stopRefresh()
+    self:_cancelThumbs()
+    local _,migrated=self:_syncSubscriptions()
+    if migrated then Cache.saveArticles(self.articles) end
+    self:_updateFilterButton()
+    self:_updateTitle()
+    self:_applyFilter()
+end
+
 -- Load articles from the on-disk cache and display them immediately.
 -- Shows a prompt if the cache is empty.
 function QuickRSSUI:_loadFromCache()
@@ -363,13 +393,11 @@ function QuickRSSUI:_loadFromCache()
     self.articles=articles
     Diagnostic.stage("cache loaded: "..#articles.." entries")
     self.filtered=nil
-    if #articles == 0 then
-        self:_showStatus(self.filter_today and "今日暂无新闻。\n下拉刷新新闻。" or "暂无新闻。\n下拉刷新新闻。")
-    else
-        sortByDate(articles)
-        self.articles = articles
-        self:_applyFilter()
-    end
+    local _,migrated=self:_syncSubscriptions()
+    if migrated then Cache.saveArticles(self.articles) end
+    sortByDate(articles)
+    self:_updateFilterButton()
+    self:_applyFilter()
 end
 
 -- A failed UI redraw or disk write must not strand a background refresh.
@@ -439,8 +467,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
         -- or reclassified subscriptions based on a stale display name.
         source=nil
         if last and last.source and #feeds>0 then
-            source=feeds[1].name
-            for _,f in ipairs(feeds) do if f.name~=source then source=nil;break end end
+            source=#feeds==1 and feeds[1].url or nil
         end
     else
         feeds=Config.getFeeds()
@@ -448,7 +475,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
     if source and not retry_only then
         local selected={}
         for _,feed in ipairs(feeds) do
-            if feed.name==source then selected[#selected+1]=feed end
+            if feed.url==source then selected[#selected+1]=feed end
         end
         feeds=selected
     end
@@ -457,7 +484,10 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
         self:_notify(source and "该订阅源已不在当前订阅列表中" or "没有订阅源")
         return
     end
-    local state={done=0, failed=0, total=#feeds, dirty=0, errors={},failed_feeds={},limited_hosts={},source=source}
+    -- Resolve legacy cached memberships against the current OPML before merge.
+    local ix=self:_syncSubscriptions()
+    local state={done=0, failed=0, total=#feeds, dirty=0, errors={},failed_feeds={},limited_hosts={},
+        source=source and ix.labels[source] or nil,source_url=source}
     state.hub=Hub.context(Config)
     state.hub.override=instance_override
     state.hub_instances={}
@@ -549,11 +579,13 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                 local added=0
                 if articles then
                     local merged=protectedStep("merge feed",function()
+                        -- Stamp the original subscription, not the switched RSSHub host.
+                        for _,art in ipairs(articles) do SubscriptionIndex.attach(art,feed) end
                         local _,count=Merge.feed(self.articles,articles,Cache.loadDismissed(),os.time())
                         added=count or 0
                     end)
                     if merged then
-                        state.updated_sources[feed.name]=true
+                        state.updated_sources[feed.url]=true
                         state.dirty=state.dirty+1
                         state.new_count=state.new_count+added
                         state.received_count=state.received_count+(stats and stats.received or #articles)
@@ -851,8 +883,8 @@ function QuickRSSUI:_clearReadArticles()
             local dismissed = Cache.loadDismissed()
             local kept = {}
             for _, art in ipairs(self.articles) do
-                if art.read and not art.saved and art.link then
-                    dismissed[art.link] = true
+                if art.read and not art.saved then
+                    dismissed[Merge.key(art)] = true
                 else
                     table.insert(kept, art)
                 end
@@ -921,7 +953,7 @@ function QuickRSSUI:_openCatalog(scan_failed,record)
     local CatalogUI=require("readrss/ui/catalog_ui")
     local last=record or self._last_refresh or History.load()[1]
     local failed=History.currentFailures(last,Config.getFeeds())
-    CatalogUI.open(function() self:_stopRefresh();self:_cancelThumbs();self:_loadFromCache() end,failed,scan_failed)
+    CatalogUI.open(function() self:_subscriptionsChanged() end,failed,scan_failed)
 end
 
 -- Open the feed management popup.
@@ -952,10 +984,16 @@ end
 
 -- Apply the current feed + unread filters and rebuild the displayed list.
 function QuickRSSUI:_applyFilter(keep_page)
+    local ix=self:_syncSubscriptions()
     local list = {}
     for _,art in ipairs(self.articles) do
-        if Content.readable(art) then list[#list+1]=art end
+        local active=SubscriptionIndex.active(art,ix,self.filter_feed)
+        if Content.readable(art) and (active or (self.filter_saved and not self.filter_feed and art.saved)) then
+            art._display_source=SubscriptionIndex.displaySource(art,ix,self.filter_feed)
+            list[#list+1]=art
+        end
     end
+    self:_updateFilterButton()
     if #list==#self.articles then list=self.articles end
     if self.filter_today then
         local today,now={},os.time()
@@ -964,15 +1002,6 @@ function QuickRSSUI:_applyFilter(keep_page)
             if Date.isToday(art.date,now) then today[#today+1]=art end
         end
         list=today
-    end
-    if self.filter_feed then
-        local by_feed = {}
-        for _, art in ipairs(list) do
-            if art.source == self.filter_feed then
-                table.insert(by_feed, art)
-            end
-        end
-        list = by_feed
     end
     if self.filter_unread then
         local unread = {}
@@ -1002,12 +1031,13 @@ end
 -- Open a dialog to pick feed filter and unread toggle.
 function QuickRSSUI:_openFilterDialog()
     -- Read the live OPML on every opening, independent of cached news.
-    local feed_names = MenuLabels.feedNames(Config.getFeeds(),self.articles,self.filter_feed)
+    local ix=self:_syncSubscriptions()
+    local feed_rows = MenuLabels.feedRows(ix)
     local item=MenuLabels.item
     local dialog
-    local function selectFeed(name)
+    local function selectFeed(url)
         UIManager:close(dialog)
-        self.filter_feed=name
+        self.filter_feed=url
         self:_updateFilterButton()
         self:_applyFilter()
     end
@@ -1032,9 +1062,9 @@ function QuickRSSUI:_openFilterDialog()
         },
         {item(Icons.LIST,"全部订阅源",function() selectFeed(nil) end,self.filter_feed==nil)},
     }
-    for _,name in ipairs(feed_names) do
-        local feed_name=name
-        buttons[#buttons+1]={item(Icons.FEEDS,feed_name,function() selectFeed(feed_name) end,self.filter_feed==feed_name)}
+    for _,feed in ipairs(feed_rows) do
+        local url=feed.url
+        buttons[#buttons+1]={item(Icons.FEEDS,ix.labels[url],function() selectFeed(url) end,self.filter_feed==url)}
     end
     dialog=ButtonDialog:new{
         title=Icons.FILTER.."  筛选新闻",
@@ -1045,14 +1075,17 @@ function QuickRSSUI:_openFilterDialog()
 end
 
 function QuickRSSUI:_filterLabel()
-    return MenuLabels.footer(self.filter_feed,self.filter_today,self.filter_unread,self.filter_saved,
+    return MenuLabels.footer(self:_selectedFeedName(),self.filter_today,self.filter_unread,self.filter_saved,
         self.filter_width or Screen:getWidth(),(Size.padding and Size.padding.button) or PAD,
         TextWidget,Font:getFace("cfont",MenuLabels.FOOTER_SIZE))
 end
 
 function QuickRSSUI:_updateFilterButton()
     if not self.filter_button then return end
-    self.filter_button:setText(self:_filterLabel(),self.filter_width)
+    local label=self:_filterLabel()
+    if label==self._last_filter_label then return end
+    self._last_filter_label=label
+    self.filter_button:setText(label,self.filter_width)
     -- Same reserved width: keep existing controls alive and only reset layout.
     if self.footer_group then self.footer_group:resetLayout() end
     if self.outer_group then self.outer_group:resetLayout() end

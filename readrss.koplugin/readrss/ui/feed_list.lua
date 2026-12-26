@@ -252,14 +252,15 @@ end
 -- Confirm, then remove a feed, persist, and redraw.
 function FeedListUI:_deleteFeed(index)
     local feeds = Config.getFeeds()
-    local name  = feeds[index] and feeds[index].name or "?"
+    local selected=feeds[index]
+    if not selected then return end
+    local name=selected.name
     local ConfirmBox = require("ui/widget/confirmbox")
     UIManager:show(ConfirmBox:new{
         text = _("Remove feed?\n") .. name,
         ok_text = _("Remove"),
         ok_callback = function()
-            table.remove(feeds, index)
-            Config.saveFeeds(feeds)
+            if not Config.removeFeed(selected.url) then return end
             self._feeds_changed = true
             self:_populateFeeds()
             UIManager:forceRePaint()
@@ -290,9 +291,7 @@ function FeedListUI:_addFeedDialog()
                     local url    = fields[2]:match("^%s*(.-)%s*$")
                     UIManager:close(dialog)
                     if name == "" or url == "" then return end
-                    local feeds = Config.getFeeds()
-                    table.insert(feeds, { name = name, url = url })
-                    Config.saveFeeds(feeds)
+                    if not Config.addFeed(name,url) then return end
                     self._feeds_changed = true
                     self:_populateFeeds()
                     UIManager:forceRePaint()

@@ -136,8 +136,8 @@ function ArticleItem:init()
 
     -- Meta line: "Source · Date" in small font above the title
     local meta_parts = {}
-    if self.article.source and self.article.source ~= "" then
-        table.insert(meta_parts, tostring(self.article.source))
+    if (self.article._display_source or self.article.source) and (self.article._display_source or self.article.source) ~= "" then
+        table.insert(meta_parts, tostring((self.article._display_source or self.article.source)))
     end
     local fmt_date = formatDate(type(self.article.date)=="string" and self.article.date or nil)
     if fmt_date then table.insert(meta_parts, fmt_date) end

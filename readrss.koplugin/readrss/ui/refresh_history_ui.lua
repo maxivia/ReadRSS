@@ -76,34 +76,27 @@ function UI.open(view,on_close)
     unsubscribe=function(record,back)
         stopLive()
         local rows={}
-        for _,feed in ipairs(History.currentFailures(record,Config.getFeeds())) do
+        local index=Config.subscriptionIndex()
+        for _,feed in ipairs(History.currentFailures(record,index.rows)) do
             local selected=feed
-            rows[#rows+1]=Nav.row(selected.name,"退订",function()
+            local label=index.labels[selected.url]
+            rows[#rows+1]=Nav.row(label,"退订",function()
                 local menu=unsubscribe(record,back)
                 if view._refresh then
                     view:_notify("请在本次刷新结束后退订")
                     return
                 end
                 UIManager:show(require("ui/widget/confirmbox"):new{
-                    text="退订「"..selected.name.."」？\n仅停止以后更新，已下载新闻、收藏和刷新历史不删除。",
+                    text="退订「"..label.."」？\n将从新闻、筛选和以后更新中移除；已下载缓存、收藏和刷新历史不删除。",
                     ok_text="退订",
                     ok_callback=function()
                         if view._refresh then view:_notify("请在本次刷新结束后退订");return end
-                        -- Re-read the actual saved subscriptions at confirmation.
-                        -- Never remove an unrelated feed with the same name.
-                        local remaining,removed={},false
-                        for _,f in ipairs(Config.getFeeds()) do
-                            if f.url==selected.url then removed=true
-                            else remaining[#remaining+1]=f end
+                        local ok,err=Config.removeFeed(selected.url)
+                        if not ok then
+                            if ok==false then UIManager:close(menu);unsubscribe(record,back) end
+                            view:_notify(err);return
                         end
-                        if not removed then
-                            UIManager:close(menu);unsubscribe(record,back)
-                            view:_notify("该订阅已退订");return
-                        end
-                        if not Config.saveFeeds(remaining) then
-                            view:_notify("退订失败，原订阅未更改");return
-                        end
-                        if view._updateFilterButton then view:_updateFilterButton() end
+                        view:_subscriptionsChanged()
                         UIManager:close(menu);unsubscribe(record,back)
                         view:_notify("已退订「"..selected.name.."」")
                     end,

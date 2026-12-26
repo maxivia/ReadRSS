@@ -349,8 +349,8 @@ function ArticleReader:_buildHtml()
 
     -- Meta line: "Source · Date · reading time" (omit empty parts)
     local meta_parts = {}
-    if self.article.source and self.article.source ~= "" then
-        table.insert(meta_parts, escapeHtml(self.article.source))
+    if (self.article._display_source or self.article.source) and (self.article._display_source or self.article.source) ~= "" then
+        table.insert(meta_parts, escapeHtml((self.article._display_source or self.article.source)))
     end
     local fmt_date = formatDate(self.article.date)
     if fmt_date then

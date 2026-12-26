@@ -47,13 +47,7 @@ local function section(text)
     return {text=text,bold=true,dim=not ok,text_bgcolor=ok and blit.COLOR_LIGHT_GRAY or nil}
 end
 local function currentFailures(failed)
-    local existing={}
-    for _,f in ipairs(Config.getFeeds()) do existing[f.url]=f end
-    local out={}
-    for _,f in ipairs(failed or {}) do
-        if existing[f.url] then out[#out+1]=existing[f.url] end
-    end
-    return out
+    return require("readrss/data/refresh_history").currentFailures({failed_feeds=failed},Config.getFeeds())
 end
 function Controller:_close()
     if self.closed then return end
@@ -524,11 +518,7 @@ function Controller:_form(r,back,initialPath)
                 local ctx=Hub.context(Config)
                 if url and not Hub.match(ctx,url) and selection()~="original" then url,err=Catalog.buildURL(selection(),fields[2]) end
                 if name=="" or not url then toast(err or "请填写名称");return end
-                for _,f in ipairs(Config.getFeeds()) do
-                    local _,path=Hub.match(ctx,url)
-                    local _,existing=Hub.match(ctx,f.url)
-                    if f.url==url or (path and path==existing) then toast("这个订阅源已存在");return end
-                end
+                if Config.hasFeed(url) then toast("这个订阅源已存在");return end
                 local actual=(fields[2] or ""):match("^%s*(.-)%s*$")
                 UIManager:close(form);self:_test(name,url,again,function()
                     if Config.getHubParamHistory and Config.saveHubParamHistory then

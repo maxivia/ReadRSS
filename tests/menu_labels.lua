@@ -45,13 +45,11 @@ btn.enabled=true;btn.readonly=true;assert(M.tapWithoutFlash(btn)==nil and n==2)
 print("PASS: grouped headers, original font and one-tap no-inversion callback")
 print("PASS: source names, dot statuses, long UTF-8 labels, legacy measurement cleanup and checked icon entries")
 
--- A freshly subscribed source must be offered before any news is cached.
-local configured={{name="新订阅"},{name="IT之家"},{name="IT之家"},{name=""}}
-local cached={{source="旧缓存"},{source="IT之家"},{source="旧缓存"},{source=false}}
-local names=M.feedNames(configured,cached,"当前源")
-local seen={}
-for _,name in ipairs(names) do assert(not seen[name]);seen[name]=true end
-assert(#names==4 and seen["新订阅"] and seen["IT之家"] and seen["旧缓存"] and seen["当前源"])
-assert(#M.feedNames(configured,{},nil)==2)
-assert(#M.feedNames({}, {}, nil)==0)
-print("PASS: live subscriptions appear before refresh; cached and selected names retained, duplicates removed")
+-- Filter only authoritative subscriptions, including empty sources and
+-- distinct same-name sources. Cached-only names cannot create entries.
+local Index=require("readrss/data/subscription_index")
+local ix=Index.index({{name="新订阅",url="new"},{name="IT之家",url="1"},{name="IT之家",url="2"},{name="重复",url="1"}})
+local rows=M.feedRows(ix)
+assert(#rows==3 and ix.labels["1"]~=ix.labels["2"])
+assert(#M.feedRows(Index.index({}))==0)
+print("PASS: canonical URL filter rows, empty source visibility, same-name distinction")

@@ -51,18 +51,32 @@ local function settings()
 end
 
 local Config = {}
+local Index = require("readrss/data/subscription_index")
+local function unique(feeds)
+    local out,seen={},{}
+    for _,f in ipairs(feeds or {}) do
+        if type(f.url)=="string" and f.url~="" and not seen[f.url] then
+            out[#out+1]={name=(type(f.name)=="string" and f.name~="" and f.name or f.url),url=f.url}
+            seen[f.url]=true
+        end
+    end
+    return out
+end
+function Config.subscriptionIndex()
+    return Index.index(Config.getFeeds())
+end
 
 function Config.getFeeds()
     -- Primary source: OPML file (editable on the computer)
     local feeds = OPML.read()
-    if feeds then return feeds end
+    if feeds then return unique(feeds) end
 
     -- One-time migration: if the old quickrss.lua has feeds, move them to OPML
     -- and remove from the Lua settings so this path is never taken again.
     local old = settings():readSetting("feeds")
     if old and #old > 0 then
-        OPML.write(nil, old)
-        settings():saveSetting("feeds", nil):flush()
+        old=unique(old)
+        if OPML.write(nil, old) then settings():saveSetting("feeds", nil):flush() end
         return old
     end
 
@@ -75,7 +89,55 @@ function Config.getFeeds()
 end
 
 function Config.saveFeeds(feeds)
-    return OPML.write(nil, feeds)
+    return OPML.write(nil, unique(feeds))
+end
+
+-- Every add/import/delete uses the same read-modify-write path. Preserve
+-- exact original URLs; only known portable public RSSHub routes count as
+-- equivalent for new additions, not arbitrary/private URLs.
+function Config.feedKey(url,ctx)
+    local _,route=require("readrss/data/hub_failover").match(ctx,url)
+    return route and ("rsshub:"..route) or ("url:"..url)
+end
+function Config.hasFeed(url)
+    local ctx=require("readrss/data/hub_failover").context(Config)
+    local key=Config.feedKey(url,ctx)
+    for _,f in ipairs(Config.getFeeds()) do
+        if Config.feedKey(f.url,ctx)==key then return true end
+    end
+    return false
+end
+function Config.mergeFeeds(incoming)
+    local feeds=Config.getFeeds()
+    local ctx=require("readrss/data/hub_failover").context(Config)
+    local seen={}
+    for _,f in ipairs(feeds) do seen[Config.feedKey(f.url,ctx)]=true end
+    local count=0
+    for _,f in ipairs(incoming or {}) do
+        if type(f)~="table" or type(f.url)~="string" or f.url=="" or type(f.name)~="string" or f.name=="" then return nil,"订阅名称或地址无效" end
+        local key=Config.feedKey(f.url,ctx)
+        if not seen[key] then
+            if #feeds>=2000 then return nil,"订阅数量超过 2000，未导入" end
+            feeds[#feeds+1]=f;seen[key]=true;count=count+1
+        end
+    end
+    if count>0 and not Config.saveFeeds(feeds) then return nil,"订阅文件写入失败" end
+    return count
+end
+function Config.addFeed(name,url)
+    local count,err=Config.mergeFeeds({{name=name,url=url}})
+    if not count then return nil,err end
+    if count==0 then return nil,"该订阅源已存在" end
+    return true
+end
+function Config.removeFeed(url)
+    local remaining,removed={},false
+    for _,f in ipairs(Config.getFeeds()) do
+        if f.url==url then removed=true else remaining[#remaining+1]=f end
+    end
+    if not removed then return false,"该订阅已退订" end
+    if not Config.saveFeeds(remaining) then return nil,"退订失败，原订阅未更改" end
+    return true
 end
 
 function Config.getArticleSettings()
