@@ -1,5 +1,14 @@
 # ReadRSS
 
+## v1.0.5-test.4 · 参数配置与菜单返回（预发行）
+
+[测试版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.4) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.4/readrss.koplugin-v1.0.5-test.4.zip)
+
+- 带参数的路由首次使用即可打开「参数配置」，保存常用 UID 等非敏感值并点选应用。不必先成功添加订阅；仅保存在 KOReader 本机。
+- 恢复官方路由必需/可选环境变量及浏览器依赖说明，旧目录也可通过离线补充数据查看；凭据仍只在自建 RSSHub 的服务端配置。
+- 退出订阅管理、设置或刷新结果返回可点空白关闭的 ReadRSS 弹窗；关于作为弹层保留原菜单。
+- 70 个 Lua 文件语法检查、31 项单元和 49 项模拟集成测试通过，待文石真机验证。
+
 ## v1.0.5-test.3 · 网络优化与本地记忆（预发行）
 
 [测试版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.3) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.3/readrss.koplugin-v1.0.5-test.3.zip)
