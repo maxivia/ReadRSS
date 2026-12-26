@@ -212,9 +212,10 @@ local function _fetchFullText(article_url, base_url)
 end
 
 -- These functions do network work only in the background worker.
-function Parser.fetchFeed(feed, limit)
+function Parser.fetchFeed(feed, limit, options)
     local url=feed.url:match("^https?://") and feed.url or ("https://"..feed.url)
-    local raw, err=_fetchRaw(url)
+    local raw, err
+    if options then raw,err=Network.get(url,options) else raw,err=_fetchRaw(url) end
     if not raw then return nil,err end
     local result, parse_err=Parser.parse(raw)
     if not result then return nil,parse_err end
@@ -222,6 +223,15 @@ function Parser.fetchFeed(feed, limit)
     while #articles>limit do table.remove(articles) end
     for _, a in ipairs(articles) do a.source=feed.name end
     return articles
+end
+
+-- Probe only feed structure and item count in a bounded subprocess. No
+-- article normalization, images, full-text retrieval, or cache mutation.
+function Parser.probeFeed(feed, options)
+    local url=feed.url:match("^https?://") and feed.url or ("https://"..feed.url)
+    local raw,err=Network.get(url,options or {block=5,total=12,limit=8*1024*1024})
+    if not raw then return nil,err end
+    return Parser.parse(raw,true)
 end
 
 function Parser.enrichArticle(art, settings, force)
@@ -298,7 +308,7 @@ end
 -- ── parse ─────────────────────────────────────────────────────────────────────
 -- Convert a raw RSS 2.0 or Atom XML string into a normalised result table.
 -- Returns (result_table, nil) on success, (nil, error_string) on failure.
-function Parser.parse(raw_xml)
+function Parser.parse(raw_xml, probe_only)
     local xmlParser     = require("readrss/lib/xml").xmlParser
     local treeHandler   = require("readrss/lib/handler").simpleTreeHandler
 
@@ -330,6 +340,7 @@ function Parser.parse(raw_xml)
         return nil, "Unrecognised feed format"
     end
 
+    if probe_only then return {count=#raw_items} end
     logger.info("QuickRSS parsed feed:", feed_title, "items:", #raw_items)
 
     -- ── Normalise each item/entry ───────────────────────────────────────────

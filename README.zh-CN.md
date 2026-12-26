@@ -1,5 +1,11 @@
 # ReadRSS
 
+## v1.0.4 正式版 · 2026-12-26
+
+- 汇总 v1.0.4-test.1–test.4 的 RSSHub 中心、官方实例清单、手动实例选择、自定义 HTTP/HTTPS、本地网络可达优先规则及刷新历史。普通刷新不扫描公共实例。
+- 刷新标题采用「更新中 0/41」至「更新中 41/41」格式，进度在前、总数在后。网络准备、必要实例检查、获取及最终保存统一折算；详细结果留在刷新历史。
+- 保留原订阅、已读、收藏、缓存和设置。61 个 Lua 文件、单元测试及模拟回归通过，文石真机效果由用户验证。
+
 ## v1.0.4-test.4 · 全流程刷新进度（预发行）
 
 - 标题仅显示总订阅数与折算进度，例如 63-0 至 63-63。联网准备、必要的本地实例检测、获取新闻和最终缓存保存全部计入。等待阶段使用有界耗时估算，不显示小数、百分号或检测明细。
@@ -28,9 +34,9 @@ RSSHub 中心可以检测已订阅的全部源，也可从刷新结果单独检�
 
 面向 KOReader 与电子墨水屏的中文 RSS 阅读器，基于 [QuickRSS](https://github.com/qewer33/quickrss.koplugin) 的 MIT 开源代码独立优化。非原项目、KOReader 或 RSSHub 官方产品。
 
-> **最新测试版：** [v1.0.4-test.4 下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4-test.4) · [ZIP 安装包](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4-test.4/readrss.koplugin-v1.0.4-test.4.zip)
+> **上一测试版：** [v1.0.4-test.4 下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4-test.4) · [ZIP 安装包](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4-test.4/readrss.koplugin-v1.0.4-test.4.zip)
 >
-> **最新正式版：** [v1.0.3 下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.3) · [ZIP 安装包](https://github.com/maxivia/ReadRSS/releases/download/v1.0.3/readrss.koplugin-v1.0.3.zip)
+> **最新正式版：** [v1.0.4 下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4) · [ZIP 安装包](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4/readrss.koplugin-v1.0.4.zip)
 
 ## v1.0.3 正式版 · 2026-12-25
 

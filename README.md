@@ -6,9 +6,9 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 
 ## Downloads
 
-- [Stable v1.0.3](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.3)
-- [Latest test build v1.0.4-test.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4-test.4)
-- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4-test.4/readrss.koplugin-v1.0.4-test.4.zip)
+- [Stable v1.0.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4)
+- [Stable ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4/readrss.koplugin-v1.0.4.zip)
+- [Previous test build v1.0.4-test.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4-test.4)
 
 ## Features
 
@@ -17,9 +17,9 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 - Page-turn volume keys, customizable title and body fonts, lazy-loaded images, reading history and favorites.
 - Chinese UI, SimpleUI shortcuts, and independent settings and subscription storage.
 
-## New in the test build
+## New in v1.0.4
 
-- Unified refresh progress: the count stays first (for example, 63-0 to 63-63), with rounded progress across network preparation, feed retrieval and final saving. No public-instance scan or internal counts in the refresh header.
+- Unified refresh progress: progress comes first (for example, 0/41 to 41/41), with rounded progress across network preparation, feed retrieval and final saving. No public-instance scan or internal counts in the refresh header.
 
 - RSSHub public-instance catalog updated in the settings screen. Normal refreshes use the selected instance directly, with no public-instance preflight. Ordinary RSS and existing private or protected URLs stay unchanged.
 - A grouped RSSHub center with a public-instance picker, latency and availability indicators, fixed default selection, custom HTTP/HTTPS instances, and optional network-based local override.
@@ -34,7 +34,7 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 3. Keep your existing `koreader/readrss/` data directory. Do not reimport existing subscriptions.
 4. Restart KOReader and open ReadRSS from the plugin menu or a SimpleUI shortcut.
 
-Test releases are optional and are not the stable build. Automated syntax, unit and simulated regression tests are run before release; physical e-ink testing is still needed.
+Test releases are optional. Automated syntax, unit and simulated regression tests are run before release; physical e-ink testing is still needed.
 
 ## License and credits
 

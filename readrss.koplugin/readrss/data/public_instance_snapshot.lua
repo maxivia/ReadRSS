@@ -1,0 +1,22 @@
+-- Public endpoints from RSSNext/rsshub-docs InstanceList.vue, verified 2026-12-26.
+return {
+    "https://rsshub.app",
+    "https://rsshub.rssforever.com",
+    "https://hub.slarker.me",
+    "https://rsshub.pseudoyu.com",
+    "https://rsshub.rss.tips",
+    "https://rsshub.ktachibana.party",
+    "https://rss.owo.nz",
+    "https://rss.wudifeixue.com",
+    "https://rss.littlebaby.life/rsshub",
+    "https://rsshub.henry.wang",
+    "https://holoxx.f5.si",
+    "https://rsshub.umzzz.com",
+    "https://rsshub.isrss.com",
+    "https://rsshub.email-once.com",
+    "https://rss.datuan.dev",
+    "https://rss.4040940.xyz",
+    "https://rsshub.cups.moe",
+    "https://rss.spriple.org",
+    "https://rsshub-balancer.virworks.moe",
+}

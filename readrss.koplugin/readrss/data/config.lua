@@ -145,14 +145,84 @@ function Config.saveReaderSettings(s)
     settings():saveSetting("reader_settings", s):flush()
 end
 
-function Config.getHubInstance()
+function Config.getLegacyHubInstance()
     local saved=settings():readSetting("hub_instance")
     if type(saved)=="string" and saved~="" then return saved end
+    local list=require("readrss/data/public_instances").list()
     for _,f in ipairs(Config.getFeeds()) do
+        for _,base in ipairs(list) do
+            if f.url:sub(1,#base+1)==base.."/" then return base end
+        end
         local base=f.url:match("^(https?://[^/]+)")
-        if base and (base:lower():find("rsshub",1,true) or base:find(":1200",1,true)) then return base end
+        if base and base:find(":1200",1,true) then return base end
     end
     return "https://rsshub.app"
+end
+local Instances=require("readrss/data/instance_settings")
+function Config.getHubProfiles()
+    local saved=settings():readSetting("hub_profiles")
+    local result,seen={},{}
+    for _,row in ipairs(type(saved)=="table" and saved or {}) do
+        if type(row)=="table" then
+            local base=Instances.normalise(row.base)
+            if base and not seen[base] and #result<16 then
+                seen[base]=true
+                result[#result+1]={base=base,ssid=Instances.ssid(row.ssid),reachable=row.reachable==true}
+            end
+        end
+    end
+    return result
+end
+function Config.saveHubProfile(base,ssid,reachable)
+    base=Instances.normalise(base)
+    if not base then return nil,"请输入有效的 HTTP 或 HTTPS 实例地址" end
+    if ssid and ssid~="" then
+        ssid=Instances.ssid(ssid)
+        if not ssid then return nil,"Wi-Fi 名称无效" end
+    else ssid=nil end
+    local profiles=Config.getHubProfiles()
+    local found
+    for _,p in ipairs(profiles) do
+        if p.base==base then found=p
+        else
+            if ssid and p.ssid==ssid then p.ssid=nil end
+            if reachable then p.reachable=false end
+        end
+    end
+    if not found then
+        if #profiles>=16 then return nil,"最多保存 16 个自定义实例" end
+        found={base=base};profiles[#profiles+1]=found
+    end
+    found.ssid=ssid;found.reachable=reachable==true and not ssid
+    settings():saveSetting("hub_profiles",profiles):flush()
+    return true
+end
+function Config.removeHubProfile(base)
+    local out={}
+    for _,p in ipairs(Config.getHubProfiles()) do if p.base~=base then out[#out+1]=p end end
+    settings():saveSetting("hub_profiles",out):flush()
+    if settings():readSetting("hub_selection")==base then Config.saveHubSelection("https://rsshub.app") end
+end
+function Config.getHubSelection()
+    local choice=Instances.normalise(settings():readSetting("hub_selection"))
+    if choice then
+        -- Retain an explicitly selected instance even if its official listing
+        -- later changes; never silently choose a different public host.
+        return choice
+    end
+    return "https://rsshub.app"
+end
+function Config.saveHubSelection(choice)
+    choice=Instances.normalise(choice)
+    if not choice then return nil,"实例地址无效" end
+    local valid=require("readrss/data/public_instances").known()[choice]
+    for _,p in ipairs(Config.getHubProfiles()) do if p.base==choice then valid=true end end
+    if not valid then return nil,"请先添加自定义实例" end
+    settings():saveSetting("hub_selection",choice):flush()
+    return true
+end
+function Config.getHubInstance()
+    return Config.getHubSelection()
 end
 function Config.getHubLastAttempt()
     return settings():readSetting("hub_catalog_attempt")
