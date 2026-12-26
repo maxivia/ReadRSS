@@ -91,24 +91,50 @@ function M.clean(old)
     end
     return out
 end
+local function put(entries,key,value)
+    local values={value}
+    for i,row in ipairs(entries) do
+        if row.key==key then
+            for _,v in ipairs(row.values) do
+                if v~=value and #values<M.MAX_VALUES then values[#values+1]=v end
+            end
+            table.remove(entries,i);break
+        end
+    end
+    table.insert(entries,1,{key=key,values=values})
+    while #entries>M.MAX_KEYS do table.remove(entries) end
+end
 function M.remember(old,route,actual)
     local entries=M.clean(old)
     local extracted=M.extract(route,actual)
     if #extracted==0 then return nil end
-    for _,item in ipairs(extracted) do
-        local values={item.value}
-        for i,row in ipairs(entries) do
-            if row.key==item.key then
-                for _,v in ipairs(row.values) do
-                    if v~=item.value and #values<M.MAX_VALUES then values[#values+1]=v end
-                end
-                table.remove(entries,i);break
-            end
-        end
-        table.insert(entries,1,{key=item.key,values=values})
-    end
-    while #entries>M.MAX_KEYS do table.remove(entries) end
+    for _,item in ipairs(extracted) do put(entries,item.key,item.value) end
     return entries
+end
+function M.fields(old,route)
+    local parts,slots=parse(route,route.example)
+    if not parts then return {} end
+    local lookup={}
+    for _,row in ipairs(M.clean(old)) do lookup[row.key]=row.values end
+    local out={}
+    for _,slot in ipairs(slots) do
+        if slot.index<=#parts+1 then
+            out[#out+1]={name=slot.name,key=slot.key,value=(lookup[slot.key] or {})[1],example=parts[slot.index]}
+        end
+    end
+    return out
+end
+function M.rememberValue(old,route,key,value)
+    if type(value)=="string" then value=value:match("^%s*(.-)%s*$") end
+    if not valueOK(value) then return nil,"请输入有效的 ID 或关键词" end
+    for _,field in ipairs(M.fields(old,route)) do
+        if field.key==key then
+            local entries=M.clean(old)
+            put(entries,key,value)
+            return entries
+        end
+    end
+    return nil,"不支持保存此参数"
 end
 function M.choices(old,route)
     local parts,slots,q=parse(route,route.example)

@@ -31,6 +31,52 @@ end
 function Catalog.load()
     return read(CACHE) or read(SNAPSHOT) or {entries={},updated_at=0}
 end
+-- requireConfig is usually a list of descriptors, not a boolean.
+-- Old cached catalogs lost that list; restore available metadata offline.
+local function requiredInfo(features)
+    features=type(features)=="table" and features or {}
+    local req=features.requireConfig
+    local result={required=req==true,browser=features.requirePuppeteer==true,items={}}
+    if type(req)=="table" then
+        for _,v in ipairs(req) do
+            if #result.items>=16 then break end
+            if type(v)=="table" and type(v.name)=="string" and v.name~="" then
+                result.items[#result.items+1]={name=safeStr(v.name,160),desc=safeStr(v.description,3500),optional=v.optional==true}
+            end
+        end
+    end
+    return result
+end
+local bundled
+local no_config={required=false,browser=false,items={}}
+local generic_config={required=true,browser=false,items={}}
+function Catalog.requirements(route)
+    if route.requirements==false then return no_config end
+    if type(route.requirements)=="table" then return route.requirements end
+    if not bundled then bundled=require("readrss/data/catalog_requirements_snapshot") end
+    return bundled[route.path] or (route.config==true and generic_config or no_config)
+end
+function Catalog.configLabel(route)
+    local c=Catalog.requirements(route)
+    if c.required then return "需配置" end
+    for _,v in ipairs(c.items or {}) do if not v.optional then return "需配置" end end
+    if c.browser then return "需浏览器支持" end
+    if #(c.items or {})>0 then return "可选配置" end
+end
+function Catalog.configText(route)
+    local c=Catalog.requirements(route)
+    local lines={"RSSHub 服务端配置（NAS）", "这些参数需要在你自建的 RSSHub 容器配置；ReadRSS 不保存 Cookie、Token 或 API Key，也不能替公共实例修改环境变量。"}
+    if c.browser then lines[#lines+1]="官方标记：此路由存在浏览器依赖。是否有其他可用方式，以以下官方路由说明为准。" end
+    if c.required and #(c.items or {})==0 then lines[#lines+1]="官方标记：需要额外服务端配置，但路由目录没有列出变量，见官方文档。" end
+    for _,v in ipairs(c.items or {}) do
+        lines[#lines+1]="\n"..v.name.."（"..(v.optional and "可选" or "需要配置").."）"
+        if v.desc and v.desc~="" then lines[#lines+1]=v.desc end
+    end
+    if route.desc and route.desc~="" then lines[#lines+1]="\n路由说明：\n"..route.desc end
+    lines[#lines+1]="\n在 NAS 的 RSSHub Docker Compose / 容器环境变量中按官方说明添加相应变量，再按部署方式应用配置。"
+    lines[#lines+1]="官方文档：https://docs.rsshub.app/zh/deploy/config#route-specific-configurations"
+    return table.concat(lines,"\n")
+end
 function Catalog.normalise(data,now)
     if type(data)~="table" then return nil,"官方目录格式不正确" end
     local entries={}
@@ -43,7 +89,9 @@ function Catalog.normalise(data,now)
                         name=safeStr(route.name or path,400),path=safeStr(path,800),
                         example=safeStr(route.example,1600),added=safeStr(route.addedAt,100),
                         desc=safeStr(route.description,2400),categories={},params={},
-                        config=type(route.features)=="table" and route.features.requireConfig==true or false}
+                        config=false,requirements=requiredInfo(route.features)}
+                    entry.config=Catalog.configLabel(entry)~=nil
+                    if not entry.config then entry.requirements=false end
                     for _,cat in ipairs(type(route.categories)=="table" and route.categories or
                         type(ns.categories)=="table" and ns.categories or {"other"}) do
                         if type(cat)=="string" then entry.categories[#entry.categories+1]=cat end

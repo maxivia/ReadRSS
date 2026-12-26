@@ -425,7 +425,7 @@ function Controller:_list(category,query)
     local back=function() self:_list(category,query) end
     for _,r in ipairs(entries) do
         local route=r
-        rows[#rows+1]={text=nameOf(route),mandatory=route.config and "需配置" or nil,
+        rows[#rows+1]={text=nameOf(route),mandatory=Catalog.configLabel(route),
             callback=function() self:_route(route,back) end}
     end
     local title=(category and (names[category] or category) or "搜索结果").." · "..#entries
@@ -437,7 +437,7 @@ function Controller:_route(r,back)
     },{
         text="参数与官方说明",callback=function()
             local lines={"官方路径："..r.path,"示例："..r.example}
-            if r.config then lines[#lines+1]="此路由可能需要 RSSHub 服务器额外配置。" end
+            if Catalog.configLabel(r) then lines[#lines+1]="此路由另有 RSSHub 服务端配置，见「服务端配置说明」。" end
             for key,param in pairs(r.params or {}) do
                 lines[#lines+1]=key.."： "..(param.desc or "")
                 for _,opt in ipairs(param.options or {}) do
@@ -454,30 +454,60 @@ function Controller:_route(r,back)
     },{
         text="返回列表",callback=back,
     }}
-    local choices=RouteValues.choices(Config.getHubParamHistory and Config.getHubParamHistory() or {},r)
-    if #choices>0 then
-        table.insert(rows,2,{text="常用参数",mandatory=tostring(#choices),callback=function()self:_parameterChoices(r,back,choices)end})
+    if next(r.params or {}) or r.path:find(":",1,true) then
+        table.insert(rows,2,{text="参数配置",callback=function()self:_parameterChoices(r,back)end})
+    end
+    local configLabel=Catalog.configLabel(r)
+    if configLabel then
+        table.insert(rows,#rows,{text="服务端配置说明",mandatory=configLabel,callback=function()
+            self:_route(r,back)
+            UIManager:show(TextViewer:new{title="RSSHub 服务端配置",text=Catalog.configText(r)})
+        end})
     end
     self:_menu(nameOf(r),rows,back,"route")
 end
-function Controller:_parameterChoices(r,back,choices)
-    local rows={}
-    for _,item in ipairs(choices) do
-        local entry=item
-        rows[#rows+1]={text=entry.name.." · "..entry.value,callback=function()self:_form(r,back,entry.path)end}
+function Controller:_parameterChoices(r,back)
+    local history=Config.getHubParamHistory and Config.getHubParamHistory() or {}
+    local choices=RouteValues.choices(history,r)
+    local rows={{text="编辑路径并测试",callback=function()self:_form(r,back)end}}
+    for _,field in ipairs(RouteValues.fields(history,r)) do
+        local entry=field
+        rows[#rows+1]={text="设置 "..entry.name,mandatory=entry.value or "未设置",callback=function()
+            local d
+            d=InputDialog:new{title="本地常用参数 · "..entry.name,input=entry.value or "",input_hint=entry.example or "输入参数",
+                buttons={{{text="取消",callback=function()UIManager:close(d);self:_parameterChoices(r,back)end},
+                          {text="保存",is_enter_default=true,callback=function()
+                    local updated,err=RouteValues.rememberValue(Config.getHubParamHistory(),r,entry.key,d:getInputText())
+                    if not updated then toast(err);return end
+                    Config.saveHubParamHistory(updated)
+                    UIManager:close(d);self:_parameterChoices(r,back)
+                end}}}}
+            self:_showParameterInput(d)
+        end}
     end
-    rows[#rows+1]={text="清除这些常用参数",callback=function()
-        local prompt
-        prompt=ButtonDialog:new{title="清除这些参数的本地记录？不会删除已添加的订阅。",buttons={{{text="取消",callback=function()
-            UIManager:close(prompt);self:_parameterChoices(r,back,choices)
-        end},{text="清除",callback=function()
-            UIManager:close(prompt)
-            Config.saveHubParamHistory(RouteValues.clearFor(Config.getHubParamHistory(),r))
-            self:_route(r,back)
-        end}}}}
-        UIManager:show(prompt)
-    end}
-    self:_menu("常用参数",rows,function()self:_route(r,back)end,"route_parameters")
+    if #choices>0 then
+        rows[#rows+1]=section("常用参数（点选应用）")
+        for _,item in ipairs(choices) do
+            local entry=item
+            rows[#rows+1]={text=entry.name.." · "..entry.value,callback=function()self:_form(r,back,entry.path)end}
+        end
+        rows[#rows+1]={text="清除这些常用参数",callback=function()
+            local prompt
+            prompt=ButtonDialog:new{title="清除这些参数的本地记录？不会删除已添加的订阅。",buttons={{{text="取消",callback=function()
+                UIManager:close(prompt);self:_parameterChoices(r,back)
+            end},{text="清除",callback=function()
+                UIManager:close(prompt)
+                Config.saveHubParamHistory(RouteValues.clearFor(Config.getHubParamHistory(),r))
+                self:_parameterChoices(r,back)
+            end}}}}
+            UIManager:show(prompt)
+        end}
+    end
+    self:_menu("参数配置",rows,function()self:_route(r,back)end,"route_parameters")
+end
+function Controller:_showParameterInput(dialog)
+    UIManager:show(dialog)
+    if dialog.onShowKeyboard then dialog:onShowKeyboard() end
 end
 function Controller:_form(r,back,initialPath)
     local form

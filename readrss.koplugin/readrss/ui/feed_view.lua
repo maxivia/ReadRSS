@@ -746,6 +746,12 @@ function QuickRSSUI:_openMenu()
     local item=MenuLabels.item
     local refreshing=self._refresh
     local function close()UIManager:close(dialog)end
+    local returned=false
+    local function returnMenu()
+        if returned or self._closed then return end
+        returned=true
+        self:_openMenu()
+    end
     local function refresh()
         close()
         if self._refresh then
@@ -761,10 +767,10 @@ function QuickRSSUI:_openMenu()
     end
     local buttons={
         {item(refreshing and Icons.STOP or Icons.FETCH,refreshing and ("停止更新 "..refreshLabel(refreshing)) or "刷新新闻",refresh)},
-        {item(Icons.RESULTS,"刷新结果",function()close();require("readrss/ui/refresh_history_ui").open(self)end)},
-        {item(Icons.FEEDS,"订阅管理",function()close();self:_openFeedList()end)},
-        {item(Icons.SETTINGS,"设置",function()close();self:_openSettings()end)},
-        {item(Icons.INFO,"关于",function()close();self:_openAbout()end)},
+        {item(Icons.RESULTS,"刷新结果",function()close();require("readrss/ui/refresh_history_ui").open(self,returnMenu)end)},
+        {item(Icons.FEEDS,"订阅管理",function()close();self:_openFeedList(returnMenu)end)},
+        {item(Icons.SETTINGS,"设置",function()close();self:_openSettings(returnMenu)end)},
+        {item(Icons.INFO,"关于",function()self:_openAbout()end)},
     }
     dialog=ButtonDialog:new{title="ReadRSS",title_align="center",width_factor=0.84,buttons=buttons}
     UIManager:show(dialog)
@@ -875,8 +881,8 @@ end
 
 -- Open the settings popup.  When it closes, re-render the feed list so
 -- toggling images takes effect immediately without a re-fetch.
-function QuickRSSUI:_openSettings()
-    require("readrss/ui/settings").open(self)
+function QuickRSSUI:_openSettings(on_close)
+    require("readrss/ui/settings").open(self,on_close)
 end
 
 function QuickRSSUI:_retryRecord(record,instance_override)
@@ -894,8 +900,8 @@ function QuickRSSUI:_openCatalog(scan_failed,record)
 end
 
 -- Open the feed management popup.
-function QuickRSSUI:_openFeedList()
-    require("readrss/ui/subscriptions").open(self)
+function QuickRSSUI:_openFeedList(on_close)
+    require("readrss/ui/subscriptions").open(self,on_close)
 end
 
 function QuickRSSUI:_chooseRetryInstance(record,back)
@@ -911,7 +917,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.5-test.3\n"
+        text = "ReadRSS v1.0.5-test.4\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"

@@ -54,7 +54,7 @@ local function summary(record)
     if record.truncated then msg=msg.."\n\n部分详情超出历史保存上限。" end
     return msg
 end
-function UI.open(view)
+function UI.open(view,on_close)
     local details,history,root,live
     local function records()
         local list=History.load()
@@ -147,7 +147,7 @@ function UI.open(view)
         stopLive()
         local session={state=state}
         live=session
-        local function back() if live==session then stopLive()end end
+        local function back() if live==session then stopLive();if on_close then on_close()end end end
         local function progress()
             return (view._refreshProgressLabel and view:_refreshProgressLabel()) or state.done.."/"..state.total
         end
@@ -164,11 +164,11 @@ function UI.open(view)
                 stopLive()
                 UIManager:close(session.menu)
                 if state.finalized or view._last_refresh==state then
-                    details(History.snapshot(state))
+                    details(History.snapshot(state),on_close)
                 elseif view._refresh then
                     root()
                 else
-                    Nav.show(TITLE,activeRows(state,state.done.."/"..state.total,true))
+                    Nav.show(TITLE,activeRows(state,state.done.."/"..state.total,true),on_close)
                 end
                 return
             end
@@ -191,7 +191,7 @@ function UI.open(view)
     end
     root=function()
         if view._refresh then showLive(view._refresh)
-        else details(records()[1]) end
+        else details(records()[1],on_close) end
     end
     root()
 end

@@ -12,7 +12,7 @@ local function set(key,value)
     current[key]=value
     Config.saveArticleSettings(current)
 end
-function M.open(view)
+function M.open(view,on_close)
     local root,display,network,cache,cacheRows,cacheMenu
     local function changed()
         if view._cancelThumbs then view:_cancelThumbs() end
@@ -47,7 +47,7 @@ function M.open(view)
                 UIManager:show(Reader:new{on_change=changed,on_close=root})
             end),
             Nav.row("显示",nil,display),Nav.row("网络与实例",nil,network),Nav.row("缓存管理",nil,cache),
-        })
+        },on_close)
     end
     display=function()
         local s=Config.getArticleSettings()

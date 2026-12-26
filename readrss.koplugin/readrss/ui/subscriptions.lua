@@ -16,7 +16,7 @@ local function validURL(url)
     if url:match("^https?://[^/]+") then return true end
     return not url:find("://",1,true) and url:match("^[%w%-%.]+%.[%w%-%.]+")~=nil
 end
-function M.open(view)
+function M.open(view,on_close)
     local root,details,transfer
     local function notify(s)view:_notify(s)end
     local function changed()
@@ -117,7 +117,7 @@ function M.open(view)
             rows[#rows+1]=Nav.row(feed.name,Hub.match(ctx,feed.url) and "RSSHub" or
                 (Hub.actualOrigin(ctx,feed.url) and "RSSHub · 原址" or "普通 RSS"),function()details(feed)end)
         end
-        Nav.show("订阅管理",rows)
+        Nav.show("订阅管理",rows,on_close)
     end
     root()
 end
