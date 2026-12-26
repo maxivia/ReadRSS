@@ -9,7 +9,7 @@ local DataStorage=require("datastorage")
 local M={}
 local function toast(text)UIManager:show(Notification:new{text=text})end
 function M.open(record,skip_native)
-    local text=Report.format(record,"1.0.5-test.4")
+    local text=Report.format(record,"1.0.5-test.5")
     local can=false
     if not skip_native and type(Device.canShareText)=="function" and type(Device.doShareText)=="function" then
         local ok,supported=pcall(Device.canShareText,Device)

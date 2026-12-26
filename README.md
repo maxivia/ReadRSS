@@ -8,8 +8,8 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 
 - [Stable v1.0.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4)
 - [Stable ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4/readrss.koplugin-v1.0.4.zip)
-- [Latest test build v1.0.5-test.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.4)
-- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.4/readrss.koplugin-v1.0.5-test.4.zip)
+- [Latest test build v1.0.5-test.5](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.5)
+- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.5/readrss.koplugin-v1.0.5-test.5.zip)
 
 ## Features
 
@@ -17,6 +17,12 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 - Clean card layout and article typography optimized for e-ink.
 - Page-turn volume keys, customizable title and body fonts, lazy-loaded images, reading history and favorites.
 - Chinese UI, SimpleUI shortcuts, and independent settings and subscription storage.
+
+## New in v1.0.5-test.5 (pre-release)
+
+- Keep the original ReadRSS popup underneath Refresh Results, Subscription Management, Settings, and nested screens.
+- Closing a child reveals its existing parent, even if a device does not call the close callback. Tap outside the parent to dismiss it. Starting a refresh or retry closes it.
+- No subscription, network, cache, or reading layout changes. 70 Lua files checked; 31 unit and 49 simulated integration checks passed. Physical BOOX testing is pending.
 
 ## New in v1.0.5-test.4 (pre-release)
 

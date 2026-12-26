@@ -740,39 +740,68 @@ function QuickRSSUI:_showStatus(message)
     end)
 end
 
--- Show the hamburger dropdown menu.
+-- Keep the actual hamburger popup below its child screens. Returning from a
+-- full-screen Menu no longer depends on that device calling close_callback.
+function QuickRSSUI:_closeMainMenu()
+    local dialog=self._main_menu
+    self._main_menu=nil
+    if dialog then UIManager:close(dialog) end
+end
+
 function QuickRSSUI:_openMenu()
+    if self._closed or self._main_menu then return end
     local dialog
     local item=MenuLabels.item
-    local refreshing=self._refresh
-    local function close()UIManager:close(dialog)end
-    local returned=false
-    local function returnMenu()
-        if returned or self._closed then return end
-        returned=true
-        self:_openMenu()
+    local function refreshText()
+        local refreshing=self._refresh
+        return refreshing and Icons.STOP or Icons.FETCH,
+            refreshing and ("停止更新 "..refreshLabel(refreshing)) or "刷新新闻"
+    end
+    local function updateParent()
+        if self._main_menu~=dialog or self._closed then return end
+        local icon,label=refreshText()
+        local text=item(icon,label).text
+        local button=dialog.getButtonById and dialog:getButtonById("readrss_refresh")
+        if button and button.setText then
+            button:setText(text,button.width)
+            UIManager:setDirty(dialog,"ui")
+        end
     end
     local function refresh()
-        close()
         if self._refresh then
+            self:_closeMainMenu()
             self:_stopRefresh();self:_applyFilter(true);self:_notify("已停止，已加载文章保留")
         elseif self.filter_feed then
             local scope
             scope=ButtonDialog:new{title="刷新新闻",buttons={
-                {item(Icons.FETCH,"当前订阅",function()UIManager:close(scope);UIManager:nextTick(function()self:_refreshCurrent()end)end)},
-                {item(Icons.FETCH,"全部订阅",function()UIManager:close(scope);UIManager:nextTick(function()self:_fetch()end)end)},
+                {item(Icons.FETCH,"当前订阅",function()UIManager:close(scope);self:_closeMainMenu();UIManager:nextTick(function()self:_refreshCurrent()end)end)},
+                {item(Icons.FETCH,"全部订阅",function()UIManager:close(scope);self:_closeMainMenu();UIManager:nextTick(function()self:_fetch()end)end)},
             }}
             UIManager:show(scope)
-        else UIManager:nextTick(function()self:_refreshCurrent()end)end
+        else
+            self:_closeMainMenu()
+            UIManager:nextTick(function()self:_refreshCurrent()end)
+        end
     end
+    local icon,label=refreshText()
+    local refresh_button=item(icon,label,refresh)
+    refresh_button.id="readrss_refresh"
     local buttons={
-        {item(refreshing and Icons.STOP or Icons.FETCH,refreshing and ("停止更新 "..refreshLabel(refreshing)) or "刷新新闻",refresh)},
-        {item(Icons.RESULTS,"刷新结果",function()close();require("readrss/ui/refresh_history_ui").open(self,returnMenu)end)},
-        {item(Icons.FEEDS,"订阅管理",function()close();self:_openFeedList(returnMenu)end)},
-        {item(Icons.SETTINGS,"设置",function()close();self:_openSettings(returnMenu)end)},
+        {refresh_button},
+        {item(Icons.RESULTS,"刷新结果",function()require("readrss/ui/refresh_history_ui").open(self,updateParent)end)},
+        {item(Icons.FEEDS,"订阅管理",function()self:_openFeedList(updateParent)end)},
+        {item(Icons.SETTINGS,"设置",function()self:_openSettings(updateParent)end)},
         {item(Icons.INFO,"关于",function()self:_openAbout()end)},
     }
-    dialog=ButtonDialog:new{title="ReadRSS",title_align="center",width_factor=0.84,buttons=buttons}
+    dialog=ButtonDialog:new{title="ReadRSS",title_align="center",width_factor=0.84,buttons=buttons,
+        tap_close_callback=function()
+            if self._main_menu==dialog then self._main_menu=nil end
+        end,
+        onCloseWidget=function(widget)
+            if self._main_menu==widget then self._main_menu=nil end
+            if ButtonDialog.onCloseWidget then ButtonDialog.onCloseWidget(widget) end
+        end}
+    self._main_menu=dialog
     UIManager:show(dialog)
 end
 
@@ -888,6 +917,7 @@ end
 function QuickRSSUI:_retryRecord(record,instance_override)
     if self._refresh then self:_notify("当前正在刷新");return end
     if #History.currentFailures(record,Config.getFeeds())==0 then self:_notify("没有需要重新刷新的订阅源");return end
+    self:_closeMainMenu()
     UIManager:nextTick(function() self:_fetch(true,nil,record,instance_override) end)
 end
 
@@ -917,7 +947,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.5-test.4\n"
+        text = "ReadRSS v1.0.5-test.5\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"
@@ -1242,6 +1272,7 @@ end
 function QuickRSSUI:onClose()
     if self._closed then return end
     self._closed = true
+    self:_closeMainMenu()
     self:_stopRefresh()
     self:_cancelThumbs()
     protectedStep("close cache",function()Cache.saveArticles(self.articles)end)

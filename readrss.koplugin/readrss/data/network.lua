@@ -35,7 +35,7 @@ function N.get(url, opts)
         socketutil:set_timeout(math.min(opts.block or 5,remaining),remaining)
         local ok,result,code,headers,status=pcall(http.request,{
             url=current, method="GET",redirect=false,
-            headers={["user-agent"]="ReadRSS/1.0.5-test.4 (KOReader)",
+            headers={["user-agent"]="ReadRSS/1.0.5-test.5 (KOReader)",
                 accept=opts.accept or "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.5",
                 ["accept-encoding"]="identity"},
             sink=function(chunk,err)
