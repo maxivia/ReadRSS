@@ -8,8 +8,8 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 
 - [Stable v1.0.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4)
 - [Stable ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4/readrss.koplugin-v1.0.4.zip)
-- [Latest test build v1.0.5-test.3](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.3)
-- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.3/readrss.koplugin-v1.0.5-test.3.zip)
+- [Latest test build v1.0.5-test.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.4)
+- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.4/readrss.koplugin-v1.0.5-test.4.zip)
 
 ## Features
 
@@ -17,6 +17,13 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 - Clean card layout and article typography optimized for e-ink.
 - Page-turn volume keys, customizable title and body fonts, lazy-loaded images, reading history and favorites.
 - Chinese UI, SimpleUI shortcuts, and independent settings and subscription storage.
+
+## New in v1.0.5-test.4 (pre-release)
+
+- Parameter configuration is visible on parameterized routes from the start; save supported IDs or keywords locally before subscribing, or select recent values to prefill.
+- Restore official required/optional server configuration details and browser dependencies, including an offline fallback for existing cached catalogs. Credentials still belong in the RSSHub server configuration.
+- Closing subscription management, settings, or refresh results returns to the dismissible ReadRSS menu; About stays above the parent menu.
+- 70 Lua files checked; 31 unit and 49 simulated integration checks passed. Physical BOOX testing is pending.
 
 ## New in v1.0.5-test.3 (pre-release)
 
