@@ -1,5 +1,13 @@
 # ReadRSS
 
+## v1.0.5-test.5 · 主菜单层级修复（预发行）
+
+[测试版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.5) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.5/readrss.koplugin-v1.0.5-test.5.zip)
+
+- 刷新结果、订阅管理、设置等子页面打开时保留原 ReadRSS 弹窗。关闭子页面直接返回原弹窗，点弹窗外才关闭。
+- 取消刷新范围选择返回原菜单，实际开始刷新或重试才关闭。保留原有数据、网络、阅读排版。
+- 70 个 Lua 文件语法检查、31 项单元和 49 项模拟集成测试通过，待真机验证。
+
 ## v1.0.5-test.4 · 参数配置与菜单返回（预发行）
 
 [测试版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.4) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.4/readrss.koplugin-v1.0.5-test.4.zip)
