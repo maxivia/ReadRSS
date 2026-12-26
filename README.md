@@ -8,8 +8,8 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 
 - [Stable v1.0.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4)
 - [Stable ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4/readrss.koplugin-v1.0.4.zip)
-- [Latest test build v1.0.5-test.1](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.1)
-- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.1/readrss.koplugin-v1.0.5-test.1.zip)
+- [Latest test build v1.0.5-test.2](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.2)
+- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.2/readrss.koplugin-v1.0.5-test.2.zip)
 
 ## Features
 
@@ -17,6 +17,14 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 - Clean card layout and article typography optimized for e-ink.
 - Page-turn volume keys, customizable title and body fonts, lazy-loaded images, reading history and favorites.
 - Chinese UI, SimpleUI shortcuts, and independent settings and subscription storage.
+
+## New in v1.0.5-test.2 (pre-release)
+
+- Live refresh results share the home progress calculation and show actual success/failure counts and endpoints; update only while visible and transition automatically to final or stopped results.
+- Retry and pruning are limited to successfully updated source scopes, including deferred retention when reading. Failed or unrelated sources keep cached news. Disk or redraw errors cannot strand an active refresh.
+- Keep last completed public-instance latency measurements in the session, clearly labelled as previous measurements. No automatic public scans during news refresh; cancelled catalog checks do not consume the daily refresh.
+- Prevent duplicate ReadRSS windows and stale thumbnail repaints/asset callbacks. Pinned reading bodies are protected, and reader-construction failures return to the feed list.
+- Apply the same custom DNS preference inside workers for feed, catalog, health and test requests. No additional settings or data migration.
 
 ## New in v1.0.5-test.1 (pre-release)
 
