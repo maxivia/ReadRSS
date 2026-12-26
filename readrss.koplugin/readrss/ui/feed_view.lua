@@ -462,6 +462,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
     state.hub.override=instance_override
     state.hub_instances={}
     state.updated_sources={}
+    state.new_count=0;state.received_count=0;state.readable_count=0;state.feed_details={}
     for _,feed in ipairs(feeds) do
         if Hub.match(state.hub,feed.url) then state.needs_hub=true;break end
     end
@@ -497,7 +498,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
             local is_hub=Hub.match(state.hub,feed.url)~=nil
             local function submit()
             attempt=attempt+1
-            Worker:submit(state, 1, 18, function()
+            Worker:submit(state, 1, Network.FEED_WORKER, function()
                 if not is_hub and host and state.limited_hosts[host] then return nil,"HTTP 429 · 同一服务器已限流，本轮跳过" end
                 Network.applyCustomDNS(settings)
                 if is_hub then
@@ -508,11 +509,22 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                 return Parser.fetchFeed(feed,settings.items_per_feed)
             end,function(articles,err)
                 if self._closed or self._refresh~=state then return end
+                local effective
+                -- A killed worker has no outcome, but its planned address is
+                -- known. Don't misreport the original public subscription.
+                if is_hub then
+                    local plan=Hub.plan(state.hub,feed)
+                    if plan and plan[1] then
+                        effective=plan[1].url
+                        state.hub_instances[plan[1].base]=true
+                    end
+                end
                 if not is_hub and origin then state.hub_instances[origin]=true end
                 if is_hub and articles then
                     local result=articles
                     for _,a in ipairs(result.attempts or {}) do state.hub_instances[a.base]=true end
                     if result.base then state.hub_instances[result.base]=true end
+                    effective=result.url or (result.attempts[1] and result.attempts[1].url) or effective
                     Hub.apply(state.hub,result)
                     if result.base and result.base~=result.origin then
                         state.switched[#state.switched+1]=feed.name.." → "..result.base
@@ -533,13 +545,19 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                     submit()
                     return
                 end
+                local stats=articles and articles._rss_stats
+                local added=0
                 if articles then
                     local merged=protectedStep("merge feed",function()
-                        Merge.feed(self.articles,articles,Cache.loadDismissed(),os.time())
+                        local _,count=Merge.feed(self.articles,articles,Cache.loadDismissed(),os.time())
+                        added=count or 0
                     end)
                     if merged then
                         state.updated_sources[feed.name]=true
                         state.dirty=state.dirty+1
+                        state.new_count=state.new_count+added
+                        state.received_count=state.received_count+(stats and stats.received or #articles)
+                        state.readable_count=state.readable_count+(stats and stats.readable or #articles)
                     else articles=nil;err="本地合并发生错误" end
                 end
                 if not articles then
@@ -547,6 +565,16 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                     local detail=Network.describeError(err)
                     state.errors[#state.errors+1]=feed.name..": "..detail
                     state.failed_feeds[#state.failed_feeds+1]=feed
+                end
+                if #state.feed_details<500 then
+                    local detail={name=feed.name,ok=articles~=nil,requested=effective or Hub.diagnosticURL(state.hub,feed.url)}
+                    if articles then
+                        detail.received=stats and stats.received or #articles
+                        detail.readable=stats and stats.readable or #articles
+                        detail.added=added
+                        detail.cache_status=stats and stats.cache_status
+                    else detail.error=Network.describeError(err) end
+                    state.feed_details[#state.feed_details+1]=detail
                 end
                 state.done=state.done+1
                 local finished=state.done==state.total
@@ -582,7 +610,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                         end)
                     end
                     self:_notify(state.cache_save_failed and "更新结束，但缓存保存失败，请查看存储空间。"
-                        or (state.failed==0 and "更新完成"
+                        or (state.failed==0 and ("更新完成 · 新增 "..state.new_count.." 篇")
                         or (state.failed==state.total and "更新失败，请查看刷新结果。"
                         or "更新结束，部分订阅未更新。请查看刷新结果。")))
                 end
@@ -597,6 +625,9 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                 state.wait_hub_at=nil
                 state.hub_ready=true
                 state.hub_instance=state.hub.active=="original" and "原订阅地址" or state.hub.active
+                state.hub_selection_reason=state.hub.selection_reason
+                state.hub_local_probe=state.hub.local_probe
+                state.hub_local_probe_error=state.hub.local_probe_error
                 if not self._reading then protectedStep("instance ready",function()self:_updateTitle()end) end
                 for _,submit in ipairs(hub_jobs) do submit() end
             end)
@@ -880,7 +911,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.5-test.2\n"
+        text = "ReadRSS v1.0.5-test.3\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"

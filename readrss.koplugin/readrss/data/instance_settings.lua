@@ -15,28 +15,18 @@ function M.normalise(base)
     if not host or (port and (tonumber(port)<1 or tonumber(port)>65535)) or host:find("..",1,true) then return nil end
     return scheme.."://"..host:lower()..(port and ":"..port or "")..path
 end
-function M.ssid(name)
-    if type(name)~="string" or #name>128 or name:find("[%c]") then return nil end
-    name=name:gsub('^"(.*)"$','%1')
-    if name=="" or name:lower()=="<unknown ssid>" or name:lower()=="unknown ssid" or name=="0x" then return nil end
-    return name
-end
-function M.currentSSID()
-    local ok,net=pcall(require,"ui/network/manager")
-    if ok and type(net.getCurrentNetwork)=="function" then
-        local got,nw=pcall(net.getCurrentNetwork,net)
-        if got and type(nw)=="table" then return M.ssid(nw.ssid) end
-    end
-    -- Stock Android launcher exposes connection type, not SSID. Do not use
-    -- hidden Android APIs, shell dumps, IP subnet guesses or permissions hacks.
-end
-function M.resolve(default,profiles,ssid)
-    local reachable
+-- No SSID permissions, names, or platform-dependent Wi-Fi detection.
+-- Only an explicitly enabled reachability rule may override the default.
+function M.resolve(default,profiles)
     for _,p in ipairs(profiles or {}) do
-        if p.ssid and p.ssid==ssid then return p.base,nil,"wifi" end
-        if p.reachable and not p.ssid then reachable=p.base end
+        if p.reachable==true and p.base~=default then return default,p.base,"default" end
     end
-    if reachable and reachable~=default then return default,reachable,"default" end
     return default,nil,"default"
+end
+function M.reasonLabel(reason)
+    return ({default="使用已选实例",original="原订阅地址模式",wifi="旧版网络规则匹配",
+        ssid_unavailable="旧版网络规则未匹配，使用默认实例",
+        local_reachable="本地实例可达",local_unreachable="本地检测失败，使用默认实例",
+        explicit_retry="手动选择实例并重试"})[reason]
 end
 return M

@@ -43,15 +43,17 @@ function Hub.resolve(owner,ctx,callback)
     if default=="original" then
         ctx.active="original";ctx.selection_reason="original";callback();return
     end
-    local base,probe,reason=Instances.resolve(default,ctx.profiles,Instances.currentSSID())
-    ctx.active=base;ctx.selection_reason=reason
+    local base,probe,reason=Instances.resolve(default,ctx.profiles)
+    ctx.active=base;ctx.selection_reason=reason;ctx.local_probe=probe
     if not probe then callback();return end
-    require("readrss/data/worker"):submit(owner,1,4,function()
+    require("readrss/data/worker"):submit(owner,1,6,function()
         Network.applyCustomDNS(ctx.settings)
-        local raw=Network.get(probe.."/healthz",{block=1,total=2,limit=2048,accept="text/plain",no_redirect=true})
-        return type(raw)=="string" and raw:match("^%s*(.-)%s*$"):lower()=="ok"
-    end,function(ok)
-        if ok then ctx.active=probe;ctx.selection_reason="local_reachable" end
+        local raw,err=Network.get(probe.."/healthz",{block=2,total=4,limit=2048,accept="text/plain",no_redirect=true})
+        if type(raw)=="string" and raw:match("^%s*(.-)%s*$"):lower()=="ok" then return true end
+        return false,err or "RSSHub /healthz 响应不符"
+    end,function(ok,err)
+        if ok then ctx.active=probe;ctx.selection_reason="local_reachable"
+        else ctx.selection_reason="local_unreachable";ctx.local_probe_error=Network.describeError(err) end
         callback()
     end)
 end
@@ -97,6 +99,11 @@ function Hub.actualOrigin(ctx,url)
     local legacy=Instances.normalise(ctx.legacy)
     if legacy and url:sub(1,#legacy+1)==legacy.."/" then best=best or legacy end
     return best
+end
+function Hub.diagnosticURL(ctx,url)
+    local origin=Hub.actualOrigin(ctx,url)
+    if origin and safeRoute(url:sub(#origin+1)) then return url end
+    return origin and (origin.."（原订阅地址，路径未记录）") or "原订阅地址"
 end
 function Hub.match(ctx,url)
     local best=Hub.origin(ctx,url)
@@ -145,7 +152,7 @@ function Hub.run(ctx,feed,request,alternate_only)
             return outcome
         end
         local detail,kind=Network.describeError(err)
-        outcome.attempts[#outcome.attempts+1]={base=candidate.base,detail=detail,kind=kind}
+        outcome.attempts[#outcome.attempts+1]={base=candidate.base,detail=detail,kind=kind,url=candidate.url}
         outcome.err=err
     end
     return outcome

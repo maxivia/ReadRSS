@@ -25,7 +25,7 @@ function Scan.start(owner,feeds,settings,callback,config,all_feeds,alternate_onl
         local host=Network.host(url)
         local is_hub=Hub.match(state.hub,feed.url)~=nil
         local function submit()
-        Worker:submit(owner,1,is_hub and 35 or 18,function()
+        Worker:submit(owner,1,alternate_only and 35 or Network.FEED_WORKER,function()
             -- After this host returns HTTP 429, do not keep hitting it.
             if not is_hub and host and state.limited[host] then return {deferred=true} end
             Network.applyCustomDNS(settings)

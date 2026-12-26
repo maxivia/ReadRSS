@@ -25,7 +25,7 @@ function QuickRSS:_legacyEnabled()
 end
 
 function QuickRSS:init()
-    Diagnostic.stage("ReadRSS 1.0.5-test.2: init",true)
+    Diagnostic.stage("ReadRSS 1.0.5-test.3: init",true)
     self._legacy_active = self:_legacyEnabled()
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)

@@ -18,7 +18,23 @@ function History.snapshot(state)
         total=n(state.total),done=n(state.done),failed=n(state.failed),
         source=state.source and str(state.source,300) or nil,
         errors={},switched={},failed_feeds={},truncated=false,stopped=state.stopped==true,cache_save_failed=state.cache_save_failed==true}
+    if type(state.new_count)=="number" then
+        r.new_count=n(state.new_count);r.received_count=n(state.received_count);r.readable_count=n(state.readable_count)
+    end
+    r.feed_details={}
+    for i,d in ipairs(state.feed_details or {}) do
+        if i>History.MAX_DETAILS then r.truncated=true;break end
+        if type(d)=="table" then
+            r.feed_details[#r.feed_details+1]={name=str(d.name,300),ok=d.ok==true,
+                requested=str(d.requested,600),error=str(d.error,1000),
+                received=n(d.received),readable=n(d.readable),added=n(d.added),
+                cache_status=(d.cache_status=="HIT" or d.cache_status=="MISS") and d.cache_status or nil}
+        end
+    end
     if type(state.hub_instance)=="string" then r.hub_instance=str(state.hub_instance,512) end
+    if type(state.hub_selection_reason)=="string" then r.hub_selection_reason=str(state.hub_selection_reason,80) end
+    if type(state.hub_local_probe)=="string" then r.hub_local_probe=str(state.hub_local_probe,512) end
+    if type(state.hub_local_probe_error)=="string" then r.hub_local_probe_error=str(state.hub_local_probe_error,500) end
     r.hub_instances={}
     for key,value in pairs(state.hub_instances or {}) do
         local base=type(key)=="string" and value==true and key or (type(key)=="number" and value or nil)
@@ -76,7 +92,7 @@ function History.append(state)
     end
     -- Keep summary even when a single unusually large collection cannot fit.
     if good and type(raw)=="string" and #raw>History.MAX_BYTES then
-        list[1].errors={};list[1].switched={};list[1].failed_feeds={};list[1].truncated=true
+        list[1].errors={};list[1].switched={};list[1].failed_feeds={};list[1].feed_details={};list[1].truncated=true
         good,raw=pcall(json.encode,list)
     end
     if not good or type(raw)~="string" or #raw>History.MAX_BYTES then return false end

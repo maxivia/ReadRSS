@@ -1,6 +1,7 @@
 -- A lightweight paginated browser for official RSSHub metadata.
 local Network=require("readrss/data/network")
 local Catalog=require("readrss/data/catalog")
+local RouteValues=require("readrss/data/route_values")
 local Config=require("readrss/data/config")
 local Parser=require("readrss/data/parser")
 local Worker=require("readrss/data/worker")
@@ -235,9 +236,9 @@ function Controller:_instanceRows(state)
     local rows={}
     if not self.on_choose then
         local count=0
-        for _,p in ipairs(custom) do if p.ssid or p.reachable then count=count+1 end end
+        for _,p in ipairs(custom) do if p.reachable then count=count+1 end end
         rows[#rows+1]={text="添加自定义实例（HTTP / HTTPS）",callback=function() self:_stopInstanceScan();self:_customForm() end}
-        rows[#rows+1]={text="本地自动切换",mandatory=count==0 and "关闭" or (selected=="original" and "原地址模式暂停" or "已配置"),
+        rows[#rows+1]={text="本地实例可达时使用",mandatory=count==0 and "关闭" or (selected=="original" and "原地址模式暂停" or "已配置"),
             callback=function()self:_stopInstanceScan();self:_bindingMenu()end}
     end
     rows[#rows+1]={text=(selected=="original" and "✓  " or "").."原订阅地址",bold=selected=="original",
@@ -246,7 +247,7 @@ function Controller:_instanceRows(state)
     for _,profile in ipairs(profiles()) do
         local address=profile.base
         rows[#rows+1]={text=(selected==address and "✓  " or "")..address,bold=selected==address,
-            mandatory=profile.ssid and ("Wi-Fi: "..profile.ssid) or (profile.reachable and "本地可达优先" or nil),
+            mandatory=profile.reachable and "本地可达优先" or nil,
             callback=function() self:_chooseInstance(address) end}
     end
     rows[#rows+1]=section("公共实例")
@@ -354,45 +355,35 @@ function Controller:_customForm()
     UIManager:show(dialog);dialog:onShowKeyboard()
 end
 function Controller:_bindingMenu()
-    local ssid=Instances.currentSSID()
-    local rows={{text="当前 Wi-Fi",mandatory=ssid or "设备未提供名称"}}
+    local rows={}
     for _,p in ipairs(profiles()) do
         local base=p.base
-        local rule=p.ssid or (p.reachable and "本地可达时使用" or "关闭")
+        local rule=p.reachable and "已启用" or "关闭"
         rows[#rows+1]={text=base,mandatory=rule,callback=function() self:_bindingActions(base,p) end}
     end
-    if #rows==1 then rows[#rows+1]={text="请先添加自定义实例",dim=true} end
-    self:_menu("本地自动切换",rows,function()self:_instance(false)end,"bindings")
+    if #rows==0 then rows[#rows+1]={text="请先添加自定义实例",dim=true} end
+    self:_menu("本地实例可达时使用",rows,function()self:_instance(false)end,"bindings")
 end
 function Controller:_bindingActions(base,profile)
-    local function save(ssid,reachable)
-        local ok,err=Config.saveHubProfile(base,ssid,reachable)
+    local function save(reachable)
+        local ok,err=Config.saveHubProfile(base,reachable)
         if not ok then toast(err) end
         self:_bindingMenu()
     end
-    local rows={{text=base,bold=true},
-        {text="绑定指定 Wi-Fi",callback=function()
-            local d
-            d=InputDialog:new{title="绑定 Wi-Fi 名称（SSID）",input=profile.ssid or Instances.currentSSID() or "",
-                input_hint="输入 Wi-Fi 的完整名称（区分大小写）",
-                buttons={{{text="取消",id="close",callback=function()UIManager:close(d);self:_bindingActions(base,profile)end},
-                          {text="保存",is_enter_default=true,callback=function()
-                    local ssid=Instances.ssid(d:getInputText())
-                    if not ssid then toast("请输入有效的 Wi-Fi 名称");return end
-                    UIManager:close(d);save(ssid,false)
-                end}}}}
-            UIManager:show(d);d:onShowKeyboard()
-        end},
-        {text="本地实例可达时使用",callback=function()
+    local rows={{text=base,bold=true}}
+    if profile.reachable then
+        rows[#rows+1]={text="关闭自动切换",callback=function()save(false)end}
+    else
+        rows[#rows+1]={text="启用自动切换",callback=function()
             local confirm
-            confirm=ButtonDialog:new{title="每次刷新仅快速检查此实例 /healthz；可达则使用，否则使用默认实例。不能保证识别 Wi-Fi 名称。仅建议用于你信任的网络。",buttons={{{text="取消",callback=function()UIManager:close(confirm);self:_bindingActions(base,profile)end},{text="启用",callback=function()UIManager:close(confirm);save(nil,true)end}}}}
+            confirm=ButtonDialog:new{title="刷新时仅快速检查此实例。可达就用本地，不可达就用默认实例。建议在信任的网络中启用，并将默认实例设为公共实例。",buttons={{{text="取消",callback=function()UIManager:close(confirm);self:_bindingActions(base,profile)end},{text="启用",callback=function()UIManager:close(confirm);save(true)end}}}}
             UIManager:show(confirm)
-        end},
-        {text="取消自动切换",callback=function()save(nil,false)end},
-        {text="删除自定义实例",callback=function()
-            Config.removeHubProfile(base);self:_bindingMenu()
-        end}}
-    self:_menu("实例绑定",rows,function()self:_bindingMenu()end,"binding_actions")
+        end}
+    end
+    rows[#rows+1]={text="删除自定义实例",callback=function()
+        Config.removeHubProfile(base);self:_bindingMenu()
+    end}
+    self:_menu("本地实例",rows,function()self:_bindingMenu()end,"binding_actions")
 end
 function Controller:_diagnostics()
     local rows={
@@ -463,14 +454,37 @@ function Controller:_route(r,back)
     },{
         text="返回列表",callback=back,
     }}
+    local choices=RouteValues.choices(Config.getHubParamHistory and Config.getHubParamHistory() or {},r)
+    if #choices>0 then
+        table.insert(rows,2,{text="常用参数",mandatory=tostring(#choices),callback=function()self:_parameterChoices(r,back,choices)end})
+    end
     self:_menu(nameOf(r),rows,back,"route")
 end
-function Controller:_form(r,back)
+function Controller:_parameterChoices(r,back,choices)
+    local rows={}
+    for _,item in ipairs(choices) do
+        local entry=item
+        rows[#rows+1]={text=entry.name.." · "..entry.value,callback=function()self:_form(r,back,entry.path)end}
+    end
+    rows[#rows+1]={text="清除这些常用参数",callback=function()
+        local prompt
+        prompt=ButtonDialog:new{title="清除这些参数的本地记录？不会删除已添加的订阅。",buttons={{{text="取消",callback=function()
+            UIManager:close(prompt);self:_parameterChoices(r,back,choices)
+        end},{text="清除",callback=function()
+            UIManager:close(prompt)
+            Config.saveHubParamHistory(RouteValues.clearFor(Config.getHubParamHistory(),r))
+            self:_route(r,back)
+        end}}}}
+        UIManager:show(prompt)
+    end}
+    self:_menu("常用参数",rows,function()self:_route(r,back)end,"route_parameters")
+end
+function Controller:_form(r,back,initialPath)
     local form
     local again=function() self:_route(r,back) end
     form=MultiInputDialog:new{
         title="测试订阅 · 可修改示例中的参数",
-        fields={{description="订阅名称",hint="订阅名称",text=nameOf(r)},{description="RSSHub 路径（可编辑参数）",hint="/站点/路由",text=r.example}},
+        fields={{description="订阅名称",hint="订阅名称",text=nameOf(r)},{description="RSSHub 路径（可编辑参数）",hint="/站点/路由",text=initialPath or r.example}},
         buttons={{
             {text="取消",id="close",callback=function() UIManager:close(form);again()end},
             {text="测试订阅",is_enter_default=true,callback=function()
@@ -485,13 +499,19 @@ function Controller:_form(r,back)
                     local _,existing=Hub.match(ctx,f.url)
                     if f.url==url or (path and path==existing) then toast("这个订阅源已存在");return end
                 end
-                UIManager:close(form);self:_test(name,url,again)
+                local actual=(fields[2] or ""):match("^%s*(.-)%s*$")
+                UIManager:close(form);self:_test(name,url,again,function()
+                    if Config.getHubParamHistory and Config.saveHubParamHistory then
+                        local updated=RouteValues.remember(Config.getHubParamHistory(),r,actual)
+                        if updated then Config.saveHubParamHistory(updated) end
+                    end
+                end)
             end},
         }},
     }
     UIManager:show(form)
 end
-function Controller:_test(name,url,back)
+function Controller:_test(name,url,back,on_added)
     if not NetworkMgr:isConnected() then toast("请先连接 Wi-Fi，再测试");back();return end
     local owner={}
     if self.test_owner then Worker:cancel(self.test_owner) end
@@ -509,7 +529,7 @@ function Controller:_test(name,url,back)
     local settings=Config.getArticleSettings()
     local function submit()
     if self.closed or self.test_owner~=owner then return end
-    Worker:submit(owner,3,is_public and 35 or 20,function()
+    Worker:submit(owner,3,Network.FEED_WORKER,function()
         Network.applyCustomDNS(settings)
         if is_public then
             local result=Hub.run(ctx,feed,function(candidate)
@@ -535,7 +555,12 @@ function Controller:_test(name,url,back)
                       {text="添加订阅",callback=function()
                         UIManager:close(confirm)
                         local ok,e=Catalog.addFeed(name,url)
-                        if ok then self.changed=true;toast("已添加订阅，刷新新闻后可阅读") else toast(e) end
+                        if ok then
+                            self.changed=true
+                            -- Persistence of optional history must never invalidate a saved feed.
+                            if on_added then pcall(on_added) end
+                            toast("已添加订阅，刷新新闻后可阅读")
+                        else toast(e) end
                         back()
                       end}}}}
         UIManager:show(confirm)

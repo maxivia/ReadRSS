@@ -214,13 +214,23 @@ end
 -- These functions do network work only in the background worker.
 function Parser.fetchFeed(feed, limit, options)
     local url=feed.url:match("^https?://") and feed.url or ("https://"..feed.url)
-    local raw, err
-    if options then raw,err=Network.get(url,options) else raw,err=_fetchRaw(url) end
+    local raw, err, headers
+    raw,err,headers=Network.get(url,options or Network.feedOptions())
     if not raw then return nil,err end
     local result, parse_err=Parser.parse(raw)
     if not result then return nil,parse_err end
     local articles=result.articles
+    local readable=#articles
     while #articles>limit do table.remove(articles) end
+    local cache_status
+    for k,v in pairs(headers or {}) do
+        if type(k)=="string" and k:lower()=="rsshub-cache-status" and type(v)=="string" then
+            local status=v:upper()
+            if status=="HIT" or status=="MISS" then cache_status=status end
+        end
+    end
+    -- Compact diagnostics only; ipairs/# still refer solely to articles.
+    articles._rss_stats={received=result.raw_count or readable,readable=readable,retained=#articles,cache_status=cache_status}
     for _, a in ipairs(articles) do a.source=feed.name end
     return articles
 end
@@ -229,7 +239,7 @@ end
 -- article normalization, images, full-text retrieval, or cache mutation.
 function Parser.probeFeed(feed, options)
     local url=feed.url:match("^https?://") and feed.url or ("https://"..feed.url)
-    local raw,err=Network.get(url,options or {block=5,total=12,limit=8*1024*1024})
+    local raw,err=Network.get(url,options or Network.feedOptions())
     if not raw then return nil,err end
     return Parser.parse(raw,true)
 end
@@ -413,7 +423,7 @@ function Parser.parse(raw_xml, probe_only)
         if Content.readable(entry) then articles[#articles+1]=entry end
     end
 
-    return { feed_title = feed_title, articles = articles }, nil
+    return { feed_title = feed_title, articles = articles, raw_count=#raw_items }, nil
 end
 
 return Parser

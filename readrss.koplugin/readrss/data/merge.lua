@@ -6,6 +6,7 @@ local function key(a)
 end
 Merge.key = key
 function Merge.feed(list, incoming, dismissed, now)
+    local added=0
     local lookup = {}
     for _, a in ipairs(list) do lookup[key(a)] = a end
     for _, art in ipairs(incoming) do
@@ -26,10 +27,11 @@ function Merge.feed(list, incoming, dismissed, now)
                 art.fetched_at = now
                 list[#list+1]=art
                 lookup[k]=art
+                added=added+1
             end
         end
     end
-    return list
+    return list,added
 end
 -- Input is newest-first. Only respect the existing user-selected retention
 -- settings; saved articles are never dropped. Old entries from failed sources
