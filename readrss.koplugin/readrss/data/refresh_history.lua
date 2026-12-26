@@ -17,7 +17,7 @@ function History.snapshot(state)
     local r={started_at=n(state.started_at),completed_at=n(state.completed_at or os.time()),
         total=n(state.total),done=n(state.done),failed=n(state.failed),
         source=state.source and str(state.source,300) or nil,
-        errors={},switched={},failed_feeds={},truncated=false}
+        errors={},switched={},failed_feeds={},truncated=false,stopped=state.stopped==true,cache_save_failed=state.cache_save_failed==true}
     if type(state.hub_instance)=="string" then r.hub_instance=str(state.hub_instance,512) end
     r.hub_instances={}
     for key,value in pairs(state.hub_instances or {}) do

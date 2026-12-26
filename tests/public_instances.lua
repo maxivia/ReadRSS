@@ -40,6 +40,7 @@ P.scan({},function(result)
     assert(result.total==3 and result.available==1 and result.ranked[1].base=="https://one.example")
 end,nil,true)
 assert(#urls==4 and #P.list()==3)
+assert(P.lastScan() and P.lastScan().checked_at and P.lastScan().available==1)
 mode="invalid"
 P.refresh({},true,function(list,err)assert(#list==3 and err)end)
 assert(P.list()[2]=="https://one.example")
@@ -49,5 +50,17 @@ assert(P.list()[2]=="https://three.example" and P.known()["https://one.example"]
 package.loaded["readrss/data/public_instances"]=nil
 P=require("readrss/data/public_instances")
 assert(P.list()[2]=="https://three.example" and P.known()["https://one.example"])
+-- A stopped directory update must not suppress the next daily attempt.
+local olddate=os.date
+os.date=function(fmt,...)if fmt=="%Y-%m-%d" then return "2099-01-01" end;return olddate(fmt,...)end
+local queued={}
+package.loaded["readrss/data/worker"]={submit=function(_,owner,priority,timeout,task,cb)queued[#queued+1]={task=task,cb=cb}end}
+P.refresh({},false,function()error("cancelled job callback")end)
+P.refresh({},false,function(list)assert(#list==3)end)
+assert(#queued==2,"cancel before result must not consume automatic list update")
+local a,b=queued[2].task();queued[2].cb(a,b)
+P.refresh({},false,function(list)assert(#list==3)end)
+assert(#queued==2)
+os.date=olddate
 os.execute("rm -rf "..dir)
 print("PASS: official list parsing (19 snapshot), restricted URL validation, daily cache, valid health response vs HTML/timeout, retain on malformed update, retired origin recognition")

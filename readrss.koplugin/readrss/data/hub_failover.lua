@@ -15,7 +15,8 @@ function Hub.context(config)
     if selected=="auto" then selected="https://rsshub.app" end
     local profiles=config and config.getHubProfiles and config.getHubProfiles() or {}
     local legacy=config and config.getLegacyHubInstance and config.getLegacyHubInstance()
-    local ctx={bases=bases,known=Public.known(),listed=listed,limited={},transport_failures={},selected=selected,profiles=profiles,legacy=legacy}
+    local settings=config and config.getArticleSettings and config.getArticleSettings()
+    local ctx={bases=bases,known=Public.known(),listed=listed,limited={},transport_failures={},selected=selected,profiles=profiles,legacy=legacy,settings=settings}
     return ctx
 end
 function Hub.applyHealth(ctx,state)
@@ -46,6 +47,7 @@ function Hub.resolve(owner,ctx,callback)
     ctx.active=base;ctx.selection_reason=reason
     if not probe then callback();return end
     require("readrss/data/worker"):submit(owner,1,4,function()
+        Network.applyCustomDNS(ctx.settings)
         local raw=Network.get(probe.."/healthz",{block=1,total=2,limit=2048,accept="text/plain",no_redirect=true})
         return type(raw)=="string" and raw:match("^%s*(.-)%s*$"):lower()=="ok"
     end,function(ok)

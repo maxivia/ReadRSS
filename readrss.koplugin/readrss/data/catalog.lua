@@ -92,7 +92,9 @@ local function save(catalog)
     return true
 end
 function Catalog.refresh(owner,callback)
+    local settings=Config.getArticleSettings()
     Worker:submit(owner,1,50,function()
+        Network.applyCustomDNS(settings)
         local raw,err=Network.get(SOURCE,{block=8,total=35,limit=24*1024*1024,accept="application/json"})
         if not raw then return nil,err end
         local ok,parsed=pcall(JSON.decode,raw)

@@ -18,7 +18,7 @@ function Merge.feed(list, incoming, dismissed, now)
                     if art[field] and art[field] ~= "" and (field~="source" or not old.source) then old[field]=art[field] end
                 end
                 if not old.image_url then old.image_url=art.image_url end
-                if not old._qr_enriched and #(art.content or "") > math.max(#(old.content or ""), tonumber(old._body_size) or 0) then
+                if not old._body_pin and not old._qr_enriched and #(art.content or "") > math.max(#(old.content or ""), tonumber(old._body_size) or 0) then
                     old.content, old.full_text, old.snippet = art.content, art.full_text, art.snippet
                     old._body_dirty=true
                 end
@@ -40,7 +40,8 @@ function Merge.prune(list, limit, age, now, source_filter)
     for _, a in ipairs(list) do
         local source=a.source or ""
         local n=counts[source] or 0
-        if (source_filter and source~=source_filter) or a.saved or ((not age or age<=0 or (a.fetched_at or now)>=now-age*86400)
+        local outside=type(source_filter)=="table" and not source_filter[source] or (type(source_filter)=="string" and source~=source_filter)
+        if outside or a.saved or ((not age or age<=0 or (a.fetched_at or now)>=now-age*86400)
             and (not limit or n<limit)) then
             if not a.saved then counts[source]=n+1 end
             list[write]=a

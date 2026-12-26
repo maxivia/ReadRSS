@@ -267,10 +267,14 @@ local function refreshLabel(st)
     return st.progress_display.."/"..total
 end
 
+function QuickRSSUI:_refreshProgressLabel()
+    return self._refresh and refreshLabel(self._refresh) or nil
+end
+
 function QuickRSSUI:_title()
-    local st=self._refresh
-    if st then
-        return Icons.FEEDS.." 更新中 "..refreshLabel(st)
+    local progress=self:_refreshProgressLabel()
+    if progress then
+        return Icons.FEEDS.." 更新中 "..progress
     end
     local prompt=PullRefresh.title(self._pull_stage,self.filter_feed)
     if prompt then return prompt end
@@ -368,13 +372,44 @@ function QuickRSSUI:_loadFromCache()
     end
 end
 
+-- A failed UI redraw or disk write must not strand a background refresh.
+-- Diagnostics record the stage, not the article or URL.
+local function protectedStep(label,fn)
+    local ok,result=pcall(fn)
+    if not ok then Diagnostic.stage("refresh step failed: "..label) end
+    return ok,result
+end
+function QuickRSSUI:_saveRefreshCache(state)
+    local ok,result=protectedStep("save cache",function()return Cache.saveArticles(self.articles)end)
+    if not ok or result==false then state.cache_save_failed=true;return false end
+    state.cache_save_failed=false
+    return true
+end
+function QuickRSSUI:_pruneSuccessful(state,settings)
+    local scope=state.updated_sources or {}
+    if self._reading then
+        self._deferred_prune=self._deferred_prune or {}
+        for source in pairs(scope) do self._deferred_prune[source]=true end
+        return
+    end
+    local pending=self._deferred_prune
+    self._deferred_prune=nil
+    for source in pairs(pending or {}) do scope[source]=true end
+    Merge.prune(self.articles,settings.items_per_feed,settings.max_cache_age_days,os.time(),scope)
+end
+
 -- Background refresh. Keep the old list visible, never block the UI on HTTP.
 function QuickRSSUI:_stopRefresh()
     if self._refresh then
-        Worker:cancel(self._refresh)
+        local state=self._refresh
+        Worker:cancel(state)
         self._refresh=nil
+        state.stopped=true;state.completed_at=os.time()
+        self._last_refresh=state
+        self:_saveRefreshCache(state)
+        local ok,saved=protectedStep("save stopped history",function()return History.append(state)end)
+        state.history_saved=ok and saved or false
         if not self._closed then self:_updateTitle() end
-        Cache.saveArticles(self.articles)
     end
 end
 
@@ -400,12 +435,17 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
         local last=record or self._last_refresh or History.load()[1]
         feeds=History.currentFailures(last,Config.getFeeds())
         if instance_override then feeds=Hub.eligible(feeds) end
-        source=last and last.source
-        if source and #feeds==1 then source=feeds[1].name end
+        -- A retry already has an exact URL scope; do not discard renamed
+        -- or reclassified subscriptions based on a stale display name.
+        source=nil
+        if last and last.source and #feeds>0 then
+            source=feeds[1].name
+            for _,f in ipairs(feeds) do if f.name~=source then source=nil;break end end
+        end
     else
         feeds=Config.getFeeds()
     end
-    if source then
+    if source and not retry_only then
         local selected={}
         for _,feed in ipairs(feeds) do
             if feed.name==source then selected[#selected+1]=feed end
@@ -421,6 +461,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
     state.hub=Hub.context(Config)
     state.hub.override=instance_override
     state.hub_instances={}
+    state.updated_sources={}
     for _,feed in ipairs(feeds) do
         if Hub.match(state.hub,feed.url) then state.needs_hub=true;break end
     end
@@ -428,17 +469,17 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
     state.started_at=os.time()
     self:_clearPull(true)
     self._refresh=state
-    self:_updateTitle()
+    protectedStep("initial progress",function()self:_updateTitle()end)
     self._thumb_failed={}
     if #self.articles==0 or (source and self.filter_feed==source and self.filtered and #self.filtered==0) then
-        self:_showStatus("正在更新…")
+        protectedStep("initial status",function()self:_showStatus("正在更新…")end)
     end
     -- Only while actually waiting on preparation, update the small title
     -- at most once per second. Identical rounded text causes no repaint.
     local function watchPreparation()
         if self._closed or self._refresh~=state then return end
         if not state.wait_network_at and not state.wait_hub_at then return end
-        if not self._reading then self:_updateTitle() end
+        if not self._reading then protectedStep("preparation progress",function()self:_updateTitle()end) end
         UIManager:scheduleIn(1,watchPreparation)
     end
     local function launch()
@@ -446,7 +487,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
         state.launched=true
         state.wait_network_at=nil
         state.network_ready=true
-        if not self._reading then self:_updateTitle() end
+        if not self._reading then protectedStep("network ready",function()self:_updateTitle()end) end
         local hub_jobs={}
         for _, entry in ipairs(feeds) do
             local feed={name=entry.name,url=entry.url}
@@ -458,7 +499,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
             attempt=attempt+1
             Worker:submit(state, 1, 18, function()
                 if not is_hub and host and state.limited_hosts[host] then return nil,"HTTP 429 · 同一服务器已限流，本轮跳过" end
-                if settings.custom_dns then pcall(function() require("readrss/lib/dns").install() end) end
+                Network.applyCustomDNS(settings)
                 if is_hub then
                     return Hub.run(state.hub,feed,function(candidate)
                         return Parser.fetchFeed(candidate,settings.items_per_feed)
@@ -493,9 +534,15 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                     return
                 end
                 if articles then
-                    Merge.feed(self.articles,articles,Cache.loadDismissed(),os.time())
-                    state.dirty=state.dirty+1
-                else
+                    local merged=protectedStep("merge feed",function()
+                        Merge.feed(self.articles,articles,Cache.loadDismissed(),os.time())
+                    end)
+                    if merged then
+                        state.updated_sources[feed.name]=true
+                        state.dirty=state.dirty+1
+                    else articles=nil;err="本地合并发生错误" end
+                end
+                if not articles then
                     state.failed=state.failed+1
                     local detail=Network.describeError(err)
                     state.errors[#state.errors+1]=feed.name..": "..detail
@@ -503,34 +550,41 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                 end
                 state.done=state.done+1
                 local finished=state.done==state.total
-                -- Repaint in batches, not on each network response: e-ink friendly.
-                -- The title alone reports progress. Do not rebuild an empty
-                -- list just to change the count on every completed request.
                 if state.dirty>0 and (state.dirty>=3 or finished or not state.first) then
-                    sortByDate(self.articles)
-                    Cache.saveArticles(self.articles)
+                    protectedStep("sort",function()sortByDate(self.articles)end)
+                    self:_saveRefreshCache(state)
                     state.dirty=0
                     state.first=true
-                    if not self._reading then self:_applyFilter(true) end
+                    if not self._reading then protectedStep("render list",function()self:_applyFilter(true)end) end
                 end
-                if not self._reading then self:_updateTitle() end
+                if not self._reading then protectedStep("refresh title",function()self:_updateTitle()end) end
                 if finished then
-                    if not self._reading then Merge.prune(self.articles,settings.items_per_feed,settings.max_cache_age_days,os.time(),state.source) end
+                    protectedStep("prune successful feeds",function()self:_pruneSuccessful(state,settings)end)
                     self._last_refresh=state
                     state.completed_at=os.time()
-                    state.history_saved=History.append(state)
-                    Cache.saveArticles(self.articles)
-                    if Cache.pruneOrphanedBodies then Cache.pruneOrphanedBodies(self.articles,false) end
+                    self:_saveRefreshCache(state)
+                    local ok,saved=protectedStep("save history",function()return History.append(state)end)
+                    state.history_saved=ok and saved or false
+                    if Cache.pruneOrphanedBodies and not state.cache_save_failed then
+                        protectedStep("prune bodies",function()Cache.pruneOrphanedBodies(self.articles,false)end)
+                    end
                     state.finalized=true
-                    if not self._reading then self:_updateTitle() end
+                    if not self._reading then protectedStep("final progress",function()self:_updateTitle()end) end
+                    -- Clear the live state before repainting so a failed widget
+                    -- constructor cannot leave the update permanently running.
                     self._refresh=nil
-                    self:_updateTitle()
-                    if #self.articles==0 and not self._reading and not self.filter_feed then
-                        self:_showStatus("暂无文章，请检查订阅源。\n下拉刷新。")
-                    elseif not self._reading then self:_applyFilter(true) end
-                    self:_notify(state.failed==0 and "更新完成"
+                    protectedStep("restore title",function()self:_updateTitle()end)
+                    if not self._reading then
+                        protectedStep("render final list",function()
+                            if #self.articles==0 and not self.filter_feed then
+                                self:_showStatus("暂无文章，请检查订阅源。\n下拉刷新。")
+                            else self:_applyFilter(true) end
+                        end)
+                    end
+                    self:_notify(state.cache_save_failed and "更新结束，但缓存保存失败，请查看存储空间。"
+                        or (state.failed==0 and "更新完成"
                         or (state.failed==state.total and "更新失败，请查看刷新结果。"
-                        or "更新结束，部分订阅未更新。请查看刷新结果。"))
+                        or "更新结束，部分订阅未更新。请查看刷新结果。")))
                 end
             end)
             end
@@ -543,7 +597,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                 state.wait_hub_at=nil
                 state.hub_ready=true
                 state.hub_instance=state.hub.active=="original" and "原订阅地址" or state.hub.active
-                if not self._reading then self:_updateTitle() end
+                if not self._reading then protectedStep("instance ready",function()self:_updateTitle()end) end
                 for _,submit in ipairs(hub_jobs) do submit() end
             end)
             if not state.network_watching and state.wait_hub_at then watchPreparation() end
@@ -569,6 +623,7 @@ end
 function QuickRSSUI:_cancelThumbs()
     if self._thumb_owner then Worker:cancel(self._thumb_owner) end
     self._thumb_owner=nil
+    self._thumb_repaint=nil
     self._thumb_pending={}
     self._thumb_signature=nil
 end
@@ -593,7 +648,7 @@ function QuickRSSUI:_queueThumbnails(articles, first, last, settings)
             local owner=self._thumb_owner
             self._thumb_pending[url]=true
             Worker:submit(owner, 2, 12, function()
-                if settings.custom_dns then pcall(function() require("readrss/lib/dns").install() end) end
+                Network.applyCustomDNS(settings)
                 return Images.downloadImage(url)
             end,function(fname)
                 if self._closed or self._thumb_owner~=owner then return end
@@ -604,10 +659,11 @@ function QuickRSSUI:_queueThumbnails(articles, first, last, settings)
                 end
                 -- Combine several thumbnail results into a single screen update.
                 if not self._thumb_repaint then
-                    self._thumb_repaint=true
+                    self._thumb_repaint=owner
                     UIManager:scheduleIn(0.6,function()
-                        self._thumb_repaint=false
-                        if not self._closed and not self._reading then
+                        if self._thumb_repaint~=owner then return end
+                        self._thumb_repaint=nil
+                        if not self._closed and not self._reading and self._thumb_owner==owner then
                             Cache.saveArticles(self.articles)
                             self:_populateItems()
                         end
@@ -824,7 +880,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.5-test.1\n"
+        text = "ReadRSS v1.0.5-test.2\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"
@@ -1033,9 +1089,12 @@ function QuickRSSUI:_populateItems()
                             all_articles=self.articles,
                             on_close=function()
                                 self._reading=false
-                                local settings=Config.getArticleSettings()
-                                if not self._refresh then Merge.prune(self.articles,settings.items_per_feed,settings.max_cache_age_days,os.time()) end
+                                if self._closed then return end
+                                if self._deferred_prune then
+                                    self:_pruneSuccessful({updated_sources={}},Config.getArticleSettings())
+                                end
                                 Cache.saveArticles(self.articles)
+                                self:_updateTitle()
                                 self:_applyFilter(true)
                             end,
                         }
@@ -1144,13 +1203,15 @@ function QuickRSSUI:onPrevPage()
 end
 
 function QuickRSSUI:onClose()
+    if self._closed then return end
     self._closed = true
     self:_stopRefresh()
     self:_cancelThumbs()
-    Cache.saveArticles(self.articles)
+    protectedStep("close cache",function()Cache.saveArticles(self.articles)end)
     UIManager:close(self)
     if self.free then self:free() end
     self.articles=nil;self.filtered=nil
+    if self.on_closed then self.on_closed();self.on_closed=nil end
     Memory.collect()
 end
 

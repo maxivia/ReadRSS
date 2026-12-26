@@ -1,6 +1,11 @@
 -- One bounded HTTP/HTTPS client for feeds and images. No TLS downgrade or
 -- retry of rejected requests; explicit cross-protocol redirects.
 local N={}
+-- Only called from a subprocess. Every explicit test and refresh uses
+-- the same DNS preference; never install a resolver in the UI process.
+function N.applyCustomDNS(settings)
+    if settings and settings.custom_dns then pcall(function()require("readrss/lib/dns").install()end) end
+end
 local function scheme(url) return type(url)=="string" and url:match("^(https?)://") end
 local redirects={[301]=true,[302]=true,[303]=true,[307]=true,[308]=true}
 function N.host(url)
@@ -21,7 +26,7 @@ function N.get(url, opts)
         socketutil:set_timeout(opts.block or 5,opts.total or 12)
         local ok,result,code,headers,status=pcall(http.request,{
             url=current, method="GET",redirect=false,
-            headers={["user-agent"]="ReadRSS/1.0.5-test.1 (KOReader)",
+            headers={["user-agent"]="ReadRSS/1.0.5-test.2 (KOReader)",
                 accept=opts.accept or "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.5",
                 ["accept-encoding"]="identity"},
             sink=function(chunk,err)

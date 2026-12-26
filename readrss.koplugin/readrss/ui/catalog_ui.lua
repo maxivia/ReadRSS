@@ -1,4 +1,5 @@
 -- A lightweight paginated browser for official RSSHub metadata.
+local Network=require("readrss/data/network")
 local Catalog=require("readrss/data/catalog")
 local Config=require("readrss/data/config")
 local Parser=require("readrss/data/parser")
@@ -54,8 +55,10 @@ local function currentFailures(failed)
     return out
 end
 function Controller:_close()
+    if self.closed then return end
     self.closed=true
     Worker:cancel(self)
+    if self.test_owner then Worker:cancel(self.test_owner);self.test_owner=nil end
     if self.scan_owner then Worker:cancel(self.scan_owner);self.scan_owner=nil end
     self:_stopInstanceScan()
     if self.changed and self.on_change then self.on_change() end
@@ -185,13 +188,13 @@ function Controller:_refresh(force)
         if force then toast("未连接 Wi-Fi，继续使用本地目录") end
         return
     end
-    Config.saveHubLastAttempt(os.date("%Y-%m-%d"))
     self.updating=true
     if self.kind=="root" and self.menu and self.menu.switchItemTable then
         self.menu:switchItemTable("RSSHub 官方目录",self:_rootItems())
     end
     Catalog.refresh(self,function(result,err)
         if self.closed then return end
+        Config.saveHubLastAttempt(os.date("%Y-%m-%d"))
         self.updating=false
         if result then self.data=Catalog.load()
             toast("官方目录已更新 · "..#self.data.entries.." 个路由")
@@ -248,8 +251,8 @@ function Controller:_instanceRows(state)
     end
     rows[#rows+1]=section("公共实例")
     rows[#rows+1]={text=self.instance_owner and "正在测速…" or "刷新实例测速",
-        mandatory=state and (state.available.."/"..state.total.." 响应") or nil,
-        callback=function() self:_instance(true) end}
+        mandatory=state and (state.available.."/"..state.total.." 响应"..(state.checked_at and " · 上次 "..os.date("%H:%M",state.checked_at) or "")) or nil,
+        callback=not self.instance_owner and function() self:_instance(true) end or nil}
     -- Keep a previously chosen public endpoint visible when the registry
     -- changes; users can still select a different endpoint explicitly.
     local listed={}
@@ -280,6 +283,7 @@ function Controller:_instanceRows(state)
     return rows
 end
 function Controller:_instance(force,scan)
+    if not self.public_result and Public.lastScan then self.public_result=Public.lastScan() end
     local title=self.on_choose and "切换实例并重试" or "RSSHub 实例"
     self:_stopInstanceScan()
     local online=(force or scan) and NetworkMgr:isConnected()
@@ -490,16 +494,23 @@ end
 function Controller:_test(name,url,back)
     if not NetworkMgr:isConnected() then toast("请先连接 Wi-Fi，再测试");back();return end
     local owner={}
+    if self.test_owner then Worker:cancel(self.test_owner) end
+    self.test_owner=owner
     local dialog
     dialog=ButtonDialog:new{title="正在测试订阅源…",dismissable=false,buttons={{{text="取消",callback=function()
+        if self.test_owner~=owner then return end
+        self.test_owner=nil
         Worker:cancel(owner);UIManager:close(dialog);back()
     end}}}}
     UIManager:show(dialog)
     local ctx=Hub.context(Config)
     local feed={name=name,url=url}
     local is_public=Hub.match(ctx,url)~=nil
+    local settings=Config.getArticleSettings()
     local function submit()
+    if self.closed or self.test_owner~=owner then return end
     Worker:submit(owner,3,is_public and 35 or 20,function()
+        Network.applyCustomDNS(settings)
         if is_public then
             local result=Hub.run(ctx,feed,function(candidate)
                 return Parser.probeFeed(candidate)
@@ -512,7 +523,8 @@ function Controller:_test(name,url,back)
         return {count=a.count}
     end,function(result,err)
         local count=result and result.count
-        if self.closed then return end
+        if self.closed or self.test_owner~=owner then return end
+        self.test_owner=nil
         UIManager:close(dialog)
         if count==nil then toast("测试失败："..tostring(err));back();return end
         local confirm

@@ -4,8 +4,15 @@ local Network=require("readrss/data/network")
 local snapshot=require("readrss/data/public_instance_snapshot")
 local P={SOURCE="https://raw.githubusercontent.com/RSSNext/rsshub-docs/main/.vitepress/theme/components/InstanceList.vue"}
 local official="https://rsshub.app"
-local cached,day,last_attempt
+local cached,day,last_attempt,last_scan
 local historical={}
+local function dnsSettings()
+    local ok,s=pcall(function()return require("readrss/data/config").getArticleSettings()end)
+    return ok and s or nil
+end
+local function applyDNS(settings)
+    if Network.applyCustomDNS then Network.applyCustomDNS(settings) end
+end
 local function valid(base)
     if type(base)~="string" then return nil end
     base=base:gsub("/+$","")
@@ -73,6 +80,8 @@ function P.list()
     return copy
 end
 function P.date() load();return day end
+-- Session-only measurements; never treated as a current-network verdict.
+function P.lastScan()return last_scan end
 function P.known()
     local known={}
     -- Retired endpoints remain recognizable as original RSSHub routes, but
@@ -86,12 +95,14 @@ function P.refresh(owner,force,callback)
     load()
     local today=os.date("%Y-%m-%d")
     if not force and (day==today or last_attempt==today) then callback(P.list());return end
-    last_attempt=today
+    local settings=dnsSettings()
     require("readrss/data/worker"):submit(owner,1,15,function()
+        applyDNS(settings)
         local raw,err=Network.get(P.SOURCE,{block=4,total=10,limit=128*1024,accept="text/plain",no_redirect=true})
         if not raw then return nil,err end
         return P.parse(raw)
     end,function(list,err)
+        last_attempt=today -- cancelled work does not consume the daily check
         if list then
             local seen={}
             for _,b in ipairs(historical) do seen[b]=true end
@@ -119,6 +130,7 @@ end
 -- Health endpoint from the official public-instance table. A successful
 -- health probe means reachable, not that every route can produce RSS.
 function P.scan(owner,callback,on_progress,force_list)
+    local settings=dnsSettings()
     P.refresh(owner,force_list,function(list,update_err)
         local state={total=#list,done=0,available=0,results={},update_err=update_err}
         if on_progress then on_progress(state) end
@@ -126,6 +138,7 @@ function P.scan(owner,callback,on_progress,force_list)
         for i,b in ipairs(list) do
             local idx,base=i,b
             Worker:submit(owner,1,8,function()
+                applyDNS(settings)
                 local started=now()
                 local raw,err=Network.get(base.."/healthz",{block=3,total=5,limit=2048,accept="text/plain",no_redirect=true})
                 if not raw then return nil,err end
@@ -141,6 +154,7 @@ function P.scan(owner,callback,on_progress,force_list)
                     state.checked_at=os.time();state.ranked={}
                     for _,r in ipairs(state.results) do if r.ok then state.ranked[#state.ranked+1]=r end end
                     table.sort(state.ranked,function(a,b)if a.ms==b.ms then return a.index<b.index end;return a.ms<b.ms end)
+                    last_scan=state
                     callback(state)
                 end
             end)

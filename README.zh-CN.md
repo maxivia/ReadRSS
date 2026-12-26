@@ -1,5 +1,16 @@
 # ReadRSS
 
+## v1.0.5-test.2 · 实时状态与全量回归（预发行）
+
+[测试版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.2) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.2/readrss.koplugin-v1.0.5-test.2.zip)
+
+- 首页下拉刷新时，刷新结果实时显示相同进度、成功/失败及实际实例，结束自动显示结果，停止保留历史。仅在界面可见且数字变化时更新。
+- 只按成功更新的源清理缓存；单源及失败重试不清理其他源，阅读中延后相同范围的清理。缓存或界面异常不会让刷新卡在进行中。
+- 共享本次会话上次测速结果并标明时间；离开目录取消的更新不阻止再次检查，普通刷新仍不扫描公共实例。
+- 防止多开 ReadRSS、切页后旧封面回调、重复正文加载以及旧正文回调覆盖新内容；下一篇构建失败返回列表。
+- 统一网络测试和实际获取的自定义 DNS 设置，不新增重复开关。保留所有旧版已确认的界面、字体、翻页、缓存和内存保护。
+
+
 ## v1.0.5-test.1 · 简洁设置与直接切换重试（预发行）
 
 [测试版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.1) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.1/readrss.koplugin-v1.0.5-test.1.zip)

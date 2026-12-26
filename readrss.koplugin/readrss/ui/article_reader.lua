@@ -146,6 +146,7 @@ end
 
 -- ─────────────────────────────────────────────────────────────────────────────
 local Cache = require("readrss/data/cache")
+local Network=require("readrss/data/network")
 local Memory = require("readrss/data/memory")
 local Diagnostic = require("readrss/data/diagnostic")
 local Worker = require("readrss/data/worker")
@@ -487,6 +488,7 @@ function ArticleReader:onTapTitle()
 end
 
 function ArticleReader:_applyPrefs(prefs)
+    if self._reader_closed or not self.layout_group then return end
     stage("reflow begin")
     self.prefs = prefs
     local old=self.layout_group[self.scroll_idx]
@@ -515,13 +517,19 @@ function ArticleReader:_applyPrefs(prefs)
     if not ok then
         Diagnostic.stage("reader reflow error: "..tostring(replacement):sub(1,3000))
         Memory.collect()
-        replacement=create(self.html:gsub("<[Ii][Mm][Gg][^>]*>",""))
+        ok,replacement=xpcall(function()return create(self.html:gsub("<[Ii][Mm][Gg][^>]*>",""))end,Diagnostic.trace)
+        if not ok then
+            Diagnostic.stage("reader fallback reflow failed")
+            self:onClose()
+            UIManager:show(Notification:new{text="正文重新排版失败，已返回列表；原正文保留。"})
+            return
+        end
     end
     stage("reflow native widget ready")
     self.layout_group[self.scroll_idx]=replacement
     self.layout_group:resetLayout()
     local current=self.layout_group[self.scroll_idx]
-    if ratio>0 and current.scrollToRatio then current:scrollToRatio(ratio) end
+    if ratio>0 and current.scrollToRatio then pcall(current.scrollToRatio,current,ratio) end
     UIManager:setDirty(self, function() return "full", self.dimen end)
 end
 
@@ -645,7 +653,10 @@ function ArticleReader:_lookupText(text)
 end
 
 function ArticleReader:onClose()
+    if self._reader_closed then return end
     self._reader_closed=true
+    self._asset_generation=(self._asset_generation or 0)+1
+    self._asset_busy=nil
     Worker:cancel(self)
     UIManager:close(self)
     if self.free then self:free() end
@@ -661,6 +672,7 @@ end
 
 -- Trigger a full e-ink flash on first display to clear ghosting.
 function ArticleReader:onShow()
+    if self._reader_closed then return end
     stage("onShow begin")
     UIManager:setDirty(self,function() return "full",self.dimen end)
     if self._load_started then return end
@@ -683,6 +695,11 @@ function ArticleReader:_updateImageState(state,force_reflow)
 end
 
 function ArticleReader:_loadAssets(force,images_only)
+    if self._reader_closed then return end
+    if self._asset_busy and (not force or self._asset_busy=="manual") then
+        if force or images_only then UIManager:show(Notification:new{text="正在加载，请稍候"}) end
+        return
+    end
     if self._body_unavailable then
         self._image_state="failed"
         if force or images_only then UIManager:show(Notification:new{text="请退出并在内存充足时重新打开，避免覆盖未读取的原正文。"}) end
@@ -705,13 +722,18 @@ function ArticleReader:_loadAssets(force,images_only)
         return
     end
     if force then Worker:cancel(self); UIManager:show(Notification:new{text="后台尝试获取全文…"}) end
+    self._asset_generation=(self._asset_generation or 0)+1
+    local generation=self._asset_generation
+    self._asset_busy=force and "manual" or (images_only and "images" or "auto")
     if settings.article_images_enabled then self:_updateImageState("loading") end
+    if self._reader_closed then return end
     local article=self.article
     local input={}
     for k,v in pairs(article) do input[k]=v end
+    local original_content,original_text,original_image=article.content,article.full_text,article.image_url
     stage("asset worker queued")
     Worker:submit(self,3,45,function()
-        if settings.custom_dns then pcall(function() require("readrss/lib/dns").install() end) end
+        Network.applyCustomDNS(settings)
         local a=Parser.enrichArticle(input,settings,force)
         if settings.article_images_enabled then
             if a.image_url then
@@ -722,18 +744,26 @@ function ArticleReader:_loadAssets(force,images_only)
         end
         return a
     end,function(a)
-        if self._reader_closed then return end
+        if self._reader_closed or self._asset_generation~=generation then return end
+        self._asset_busy=nil
         stage("asset worker returned; result="..tostring(a~=nil))
         if force then UIManager:show(Notification:new{text=a and a._qr_enriched and "已获取更完整的正文" or "未获取到更完整的正文，保留原内容"}) end
         if not a then self:_updateImageState("failed");return end
-        local body_changed=a.content~=article.content or a.full_text~=article.full_text
-        local changed=body_changed or a.image_path~=article.image_path
+        local same_body=article.content==original_content and article.full_text==original_text
+        local body_changed=same_body and (a.content~=article.content or a.full_text~=article.full_text)
+        local same_image=article.image_url==original_image
+        local changed=body_changed or (same_image and (a.image_path~=article.image_path or a.image_url~=article.image_url))
         if body_changed then article._body_dirty=true;self._body_unavailable=false end
         for _, field in ipairs({"content","full_text","snippet","image_url","image_path","_qr_enriched"}) do
-            if a[field]~=nil then article[field]=a[field] end
+            local body=field=="content" or field=="full_text" or field=="snippet" or field=="_qr_enriched"
+            if a[field]~=nil and (body and same_body or not body and same_image) then article[field]=a[field] end
         end
-        Cache.saveArticles(self.all_articles or self.articles or {article})
+        local ok,saved=pcall(Cache.saveArticles,self.all_articles or self.articles or {article})
         self:_updateImageState("finished",changed)
+        if not ok or saved==false then
+            Diagnostic.stage("asset cache save failed")
+            if not self._reader_closed then UIManager:show(Notification:new{text="正文已加载，但缓存保存失败。"}) end
+        end
     end)
 end
 
@@ -797,14 +827,25 @@ function ArticleReader:_navigateTo(new_idx, start_at_end)
     self.html=nil
     if Cache.releaseBody then Cache.releaseBody(self.article) end
     Memory.collect()
-    local reader=ArticleReader:new{
-        article       = target,
-        articles      = self.articles,
-        article_index = new_idx,
-        on_close      = self.on_close,  -- pass through
-        all_articles  = self.all_articles,
-    }
-    UIManager:show(reader)
+    local ok,reader=xpcall(function()
+        local next_reader=ArticleReader:new{
+            article       = target,
+            articles      = self.articles,
+            article_index = new_idx,
+            on_close      = self.on_close,
+            all_articles  = self.all_articles,
+        }
+        UIManager:show(next_reader)
+        return next_reader
+    end,Diagnostic.trace)
+    if not ok then
+        Diagnostic.stage("reader navigation construction failed")
+        if Cache.releaseBody then Cache.releaseBody(target) end
+        Memory.collect()
+        if self.on_close then self.on_close() end
+        UIManager:show(Notification:new{text="切换正文失败，已返回列表；原正文保留。"})
+        return
+    end
     if start_at_end then
         local scroll=reader.layout_group and reader.layout_group[reader.scroll_idx]
         local ok,err=Pagination.toEnd(scroll)
