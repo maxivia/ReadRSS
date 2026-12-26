@@ -14,7 +14,8 @@ function Hub.context(config)
     local selected=config and ((config.getHubSelection and config.getHubSelection()) or (config.getHubInstance and config.getHubInstance()))
     if selected=="auto" then selected="https://rsshub.app" end
     local profiles=config and config.getHubProfiles and config.getHubProfiles() or {}
-    local ctx={bases=bases,known=Public.known(),listed=listed,limited={},transport_failures={},selected=selected,profiles=profiles}
+    local legacy=config and config.getLegacyHubInstance and config.getLegacyHubInstance()
+    local ctx={bases=bases,known=Public.known(),listed=listed,limited={},transport_failures={},selected=selected,profiles=profiles,legacy=legacy}
     return ctx
 end
 function Hub.applyHealth(ctx,state)
@@ -36,7 +37,11 @@ end
 -- reachability rule makes one short, credential-free local probe.
 function Hub.resolve(owner,ctx,callback)
     ctx.fixed=true
+    if ctx.override then ctx.active=ctx.override;ctx.selection_reason="explicit_retry";callback();return end
     local default=ctx.selected or "https://rsshub.app"
+    if default=="original" then
+        ctx.active="original";ctx.selection_reason="original";callback();return
+    end
     local base,probe,reason=Instances.resolve(default,ctx.profiles,Instances.currentSSID())
     ctx.active=base;ctx.selection_reason=reason
     if not probe then callback();return end
@@ -79,6 +84,18 @@ function Hub.origin(ctx,url)
     end
     return best
 end
+-- Report actual fixed origins, without allowing them to migrate to public nodes.
+function Hub.actualOrigin(ctx,url)
+    local best=Hub.origin(ctx,url)
+    if best then return best end
+    if type(url)~="string" then return nil end
+    for _,p in ipairs(ctx.profiles or {}) do
+        if url:sub(1,#p.base+1)==p.base.."/" and (not best or #p.base>#best) then best=p.base end
+    end
+    local legacy=Instances.normalise(ctx.legacy)
+    if legacy and url:sub(1,#legacy+1)==legacy.."/" then best=best or legacy end
+    return best
+end
 function Hub.match(ctx,url)
     local best=Hub.origin(ctx,url)
     if not best then return nil end
@@ -91,7 +108,10 @@ function Hub.plan(ctx,feed,alternate_only)
     if not origin then return nil end
     if ctx.fixed and not alternate_only then
         local base=ctx.active or ctx.selected or "https://rsshub.app"
-        if ctx.limited[base] or (ctx.transport_failures[base] or 0)>=2 then return {},origin end
+        if base=="original" then base=origin end
+        -- A slow route is not evidence that every route on the host is broken.
+        -- Only explicit rate limiting suppresses subsequent requests.
+        if ctx.limited[base] then return {},origin end
         return {{base=base,url=base..route}},origin
     end
     local plan,seen={},{}
@@ -115,7 +135,7 @@ function Hub.run(ctx,feed,request,alternate_only)
     local plan,origin=Hub.plan(ctx,feed,alternate_only)
     if not plan then return nil end
     local outcome={attempts={},origin=origin}
-    if #plan==0 then outcome.deferred=true;outcome.err=alternate_only and "当前网络未发现其他可用公共实例，暂不能切换" or (ctx.fixed and "所选 RSSHub 实例连续失败或限流，本轮暂未检测" or "当前网络没有可用的公共 RSSHub 实例，本轮暂未检测");return outcome end
+    if #plan==0 then outcome.deferred=true;outcome.err=alternate_only and "当前网络未发现其他可用公共实例，暂不能切换" or (ctx.fixed and "RSSHub 实例返回 HTTP 429，本轮暂未检测（请稍后重试）" or "当前网络没有可用的公共 RSSHub 实例，本轮暂未检测");return outcome end
     for _,candidate in ipairs(plan) do
         local value,err=request({name=feed.name,url=candidate.url})
         if value~=nil then

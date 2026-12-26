@@ -2,6 +2,6 @@ return {
     name = "readrss",
     fullname = "ReadRSS",
     description = "ReadRSS：为墨水屏优化的 RSS 阅读器，基于 QuickRSS（MIT）",
-    version = "1.0.4",
+    version = "1.0.5-test.1",
     author = "maxivia（基于 qewer33 的 QuickRSS）",
 }

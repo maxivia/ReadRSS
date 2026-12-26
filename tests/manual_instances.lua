@@ -42,3 +42,30 @@ ssid=nil;check({{base=localbase,ssid="Home"}},public);assert(probes==0)
 check({{base=localbase,reachable=true}},localbase);assert(probes==1)
 healthy=false;check({{base=localbase,reachable=true}},public);assert(probes==2)
 print("PASS: fixed public-only selection, no public scans, HTTP custom URL, Wi-Fi match/mismatch/unknown, opt-in single local probe and fallback")
+
+local c=ctx({})
+Hub.resolve({},c,function()end)
+local requested=0
+local function fetch(f)
+    requested=requested+1
+    if requested<=2 then return nil,"wantread" end
+    return {count=1}
+end
+for i=1,3 do
+    local outcome=Hub.run(c,feed,fetch)
+    Hub.apply(c,outcome)
+    if i==3 then assert(outcome.value and outcome.base==public) end
+end
+assert(requested==3,"a route timeout must not skip unrelated feeds")
+local limited=Hub.run(c,feed,function()return nil,"HTTP 429"end)
+Hub.apply(c,limited)
+assert(Hub.run(c,feed,function()error("rate-limited host called")end).deferred)
+local original=Hub.context({getHubSelection=function()return "original"end,
+    getHubProfiles=function()return {{base=localbase,reachable=true}} end})
+Hub.resolve({},original,function()end)
+local old={name="old",url=public.."/ithome/iphone?limit=5"}
+assert(original.active=="original")
+assert(Hub.run(original,old,function(f)assert(f.url==old.url);return {}end).base==public)
+assert(Hub.run(original,feed,function(f)assert(f.url==feed.url);return {}end).base=="https://rsshub.app")
+assert(probes==2)
+print("PASS: transient route timeouts do not disable the selected instance; explicit 429 backoff and original URL mode without probing")

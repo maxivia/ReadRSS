@@ -55,7 +55,7 @@ local Config = {}
 function Config.getFeeds()
     -- Primary source: OPML file (editable on the computer)
     local feeds = OPML.read()
-    if feeds and #feeds > 0 then return feeds end
+    if feeds then return feeds end
 
     -- One-time migration: if the old quickrss.lua has feeds, move them to OPML
     -- and remove from the Lua settings so this path is never taken again.
@@ -204,7 +204,9 @@ function Config.removeHubProfile(base)
     if settings():readSetting("hub_selection")==base then Config.saveHubSelection("https://rsshub.app") end
 end
 function Config.getHubSelection()
-    local choice=Instances.normalise(settings():readSetting("hub_selection"))
+    local saved=settings():readSetting("hub_selection")
+    if saved=="original" then return saved end
+    local choice=Instances.normalise(saved)
     if choice then
         -- Retain an explicitly selected instance even if its official listing
         -- later changes; never silently choose a different public host.
@@ -213,6 +215,10 @@ function Config.getHubSelection()
     return "https://rsshub.app"
 end
 function Config.saveHubSelection(choice)
+    if choice=="original" then
+        settings():saveSetting("hub_selection",choice):flush()
+        return true
+    end
     choice=Instances.normalise(choice)
     if not choice then return nil,"实例地址无效" end
     local valid=require("readrss/data/public_instances").known()[choice]

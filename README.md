@@ -8,7 +8,8 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 
 - [Stable v1.0.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4)
 - [Stable ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4/readrss.koplugin-v1.0.4.zip)
-- [Previous test build v1.0.4-test.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4-test.4)
+- [Latest test build v1.0.5-test.1](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.1)
+- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.1/readrss.koplugin-v1.0.5-test.1.zip)
 
 ## Features
 
@@ -16,6 +17,15 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 - Clean card layout and article typography optimized for e-ink.
 - Page-turn volume keys, customizable title and body fonts, lazy-loaded images, reading history and favorites.
 - Chinese UI, SimpleUI shortcuts, and independent settings and subscription storage.
+
+## New in v1.0.5-test.1 (pre-release)
+
+- Five main-menu actions; four settings categories; shared persistent reading and display preferences.
+- Unified subscription management with manual RSS, searchable RSSHub catalog and local OPML import/export. Imports merge without replacing existing subscriptions.
+- Latest refresh result opens directly and records the actual RSSHub endpoint(s), including a configured local HTTP instance.
+- Choose an exact instance and retry only eligible failed RSSHub subscriptions, without changing saved defaults or original source URLs. Generic and protected/private fixed sources are not rerouted.
+- Normal refreshes never scan public instances. An explicit latency check is next to the public list. Original-address mode and local overrides are mutually exclusive at runtime.
+- Restore standard per-feed timeouts and prevent two slow routes from disabling every later route. Explicit HTTP 429 backoff remains.
 
 ## New in v1.0.4
 

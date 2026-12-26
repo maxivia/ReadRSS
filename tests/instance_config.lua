@@ -29,3 +29,10 @@ package.loaded["readrss/data/config"]=nil
 C=require("readrss/data/config")
 assert(C.getHubProfiles()[1].base==a and C.getHubSelection()=="https://rsshub.app")
 print("PASS: persisted custom profiles, HTTP, exact Wi-Fi rules, single reachable rule, deletion and non-destructive default migration")
+
+assert(C.saveHubSelection("original") and C.getHubSelection()=="original")
+package.loaded["readrss/data/config"]=nil
+C=require("readrss/data/config")
+assert(C.getHubSelection()=="original")
+assert(C.saveHubSelection("https://rsshub.app"))
+print("PASS: original subscription URL mode persists and can be changed back")

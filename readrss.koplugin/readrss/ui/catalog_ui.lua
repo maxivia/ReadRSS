@@ -34,7 +34,10 @@ local function selection()
     return selected=="auto" and "https://rsshub.app" or selected
 end
 local function profiles() return Config.getHubProfiles and Config.getHubProfiles() or {} end
-local function shortBase(base) return (base:gsub("^https?://","")) end
+local function shortBase(base)
+    if base=="original" then return "原订阅地址" end
+    return (base:gsub("^https?://",""))
+end
 local function section(text)
     -- Native Menu supports text background and bold; keep sections visually
     -- distinct without implementing another scrolling/layout system.
@@ -56,6 +59,7 @@ function Controller:_close()
     if self.scan_owner then Worker:cancel(self.scan_owner);self.scan_owner=nil end
     self:_stopInstanceScan()
     if self.changed and self.on_change then self.on_change() end
+    if self.on_close then self.on_close() end
 end
 function Controller:_menu(title,items,back,kind)
     if self.closed then return end
@@ -84,7 +88,6 @@ function Controller:_rootItems()
     local rows={
         section("功能设置"),
         {text="搜索订阅源",mandatory=tostring(count),bold=true,callback=function() self:_searchDialog() end},
-        {text="RSSHub 实例",mandatory=shortBase(selected),bold=true,callback=function() self:_instance(false) end},
         {text=self.updating and "正在自动更新目录…" or "更新官方目录",mandatory=updated,bold=true,
             callback=function() self:_root();self:_refresh(true) end},
         section("订阅分类"),
@@ -105,7 +108,7 @@ function Controller:_rootItems()
     return rows
 end
 function Controller:_root()
-    local title="RSSHub 订阅中心"
+    local title="RSSHub 官方目录"
     self:_menu(title,self:_rootItems(),nil,"root")
 end
 function Controller:_scan(feeds,alternate_only)
@@ -185,7 +188,7 @@ function Controller:_refresh(force)
     Config.saveHubLastAttempt(os.date("%Y-%m-%d"))
     self.updating=true
     if self.kind=="root" and self.menu and self.menu.switchItemTable then
-        self.menu:switchItemTable("RSSHub 订阅中心",self:_rootItems())
+        self.menu:switchItemTable("RSSHub 官方目录",self:_rootItems())
     end
     Catalog.refresh(self,function(result,err)
         if self.closed then return end
@@ -194,7 +197,7 @@ function Controller:_refresh(force)
             toast("官方目录已更新 · "..#self.data.entries.." 个路由")
         elseif force then toast("更新失败，已保留本地目录："..tostring(err)) end
         if self.kind=="root" and self.menu and self.menu.switchItemTable then
-            self.menu:switchItemTable("RSSHub 订阅中心",self:_rootItems())
+            self.menu:switchItemTable("RSSHub 官方目录",self:_rootItems())
         end
     end)
 end
@@ -206,36 +209,53 @@ function Controller:_stopInstanceScan()
 end
 function Controller:_chooseInstance(base)
     self:_stopInstanceScan()
+    if self.on_choose then
+        -- Exact one-time choice; do not change default or local profile.
+        local choose=self.on_choose
+        self.on_close=nil
+        self:_close()
+        choose(base)
+        return
+    end
     local ok,err=Config.saveHubSelection(base)
     if not ok then toast(err or "保存失败");self:_instance(false);return end
-    self:_root()
-    toast("已选择默认实例；日常刷新不检测其他公共实例")
+    self:_instance(false)
+    toast("已选择 "..shortBase(base))
 end
 function Controller:_instanceRows(state)
-    local selected=selection()
+    local selected=self.retry_selected or selection()
+    if selected=="原订阅地址" then selected="original" end
     local checked={}
     for _,r in pairs(state and state.results or {}) do checked[r.base]=r end
     local bases=Public.list()
-    local effective,probe=Instances.resolve(selected,profiles(),Instances.currentSSID())
-    local rows={
-        {text="默认实例",mandatory=shortBase(selected),bold=true},
-        {text="当前刷新实例",mandatory=probe and "本地可达时优先" or shortBase(effective)},
-        {text="添加自定义实例（HTTP / HTTPS）",callback=function() self:_stopInstanceScan();self:_customForm() end},
-        {text="Wi-Fi / 本地自动切换",callback=function() self:_stopInstanceScan();self:_bindingMenu() end},
-        {text=self.instance_owner and ("正在检测 "..(state and state.done or 0).."/"..(state and state.total or #bases)) or "当前网络检测",
-            mandatory=state and (state.available.."/"..state.total.." 可连接") or (NetworkMgr:isConnected() and "待检测" or "未连接"),
-            callback=function() self:_instance(false,true) end},
-        {text="更新官方实例列表并检测",mandatory=Public.date(),callback=function() self:_instance(true) end},
-        {text="订阅源检测与诊断",callback=function() self:_stopInstanceScan();self:_diagnostics() end},
-        section("自定义实例 · 点选为默认"),
-    }
+    local custom=profiles()
+    local rows={}
+    if not self.on_choose then
+        local count=0
+        for _,p in ipairs(custom) do if p.ssid or p.reachable then count=count+1 end end
+        rows[#rows+1]={text="添加自定义实例（HTTP / HTTPS）",callback=function() self:_stopInstanceScan();self:_customForm() end}
+        rows[#rows+1]={text="本地自动切换",mandatory=count==0 and "关闭" or (selected=="original" and "原地址模式暂停" or "已配置"),
+            callback=function()self:_stopInstanceScan();self:_bindingMenu()end}
+    end
+    rows[#rows+1]={text=(selected=="original" and "✓  " or "").."原订阅地址",bold=selected=="original",
+        mandatory="不替换",callback=function()self:_chooseInstance("original")end}
+    if #custom>0 then rows[#rows+1]=section("自定义实例") end
     for _,profile in ipairs(profiles()) do
         local address=profile.base
         rows[#rows+1]={text=(selected==address and "✓  " or "")..address,bold=selected==address,
             mandatory=profile.ssid and ("Wi-Fi: "..profile.ssid) or (profile.reachable and "本地可达优先" or nil),
             callback=function() self:_chooseInstance(address) end}
     end
-    rows[#rows+1]=section("公共实例 · 点选为默认")
+    rows[#rows+1]=section("公共实例")
+    rows[#rows+1]={text=self.instance_owner and "正在测速…" or "刷新实例测速",
+        mandatory=state and (state.available.."/"..state.total.." 响应") or nil,
+        callback=function() self:_instance(true) end}
+    -- Keep a previously chosen public endpoint visible when the registry
+    -- changes; users can still select a different endpoint explicitly.
+    local listed={}
+    for _,base in ipairs(bases) do listed[base]=true end
+    local known=Public.known()
+    if selected~="original" and known[selected] and not listed[selected] then bases[#bases+1]=selected end
     table.sort(bases,function(a,b)
         local x,y=checked[a],checked[b]
         local function rank(r) return not r and 1 or (r.ok and 0 or 2) end
@@ -247,25 +267,28 @@ function Controller:_instanceRows(state)
     for _,base in ipairs(bases) do
         local address=base
         local r=checked[base]
-        local status=r and (r.ok and (tostring(r.ms).." ms") or "未连通") or "未检测"
+        local status=r and (r.ok and (tostring(r.ms).." ms") or "无响应") or "未测速"
         local chosen=selected==address
         rows[#rows+1]={text=(chosen and "✓  " or "")..shortBase(address),bold=chosen,
             mandatory=status,mandatory_dim=r and not r.ok or false,
             callback=function() self:_chooseInstance(address) end}
     end
     if state and state.update_err then
-        rows[#rows+1]={text="官方清单更新失败，已保留缓存",dim=true}
+        rows[#rows+1]={text="实例名单更新失败，保留现有名单",dim=true}
     end
+    rows[#rows+1]={text="测速仅表示实例响应，不代表订阅可用",dim=true}
     return rows
 end
 function Controller:_instance(force,scan)
+    local title=self.on_choose and "切换实例并重试" or "RSSHub 实例"
     self:_stopInstanceScan()
-    if force or scan then self.public_result=nil end
     local online=(force or scan) and NetworkMgr:isConnected()
+    if online then self.public_result=nil end
+    if (force or scan) and not online then toast("当前网络未连接，保留上次测速") end
     local owner={}
     if online then self.instance_owner=owner end
-    local function back()self:_stopInstanceScan();self:_root()end
-    self:_menu("RSSHub 实例",self:_instanceRows(self.public_result),back,"instance_picker")
+    local function back()self:_stopInstanceScan();if self.picker_only then self:_close() else self:_root() end end
+    self:_menu(title,self:_instanceRows(self.public_result),back,"instance_picker")
     if not online then
         -- Update the directory only when entering settings, never on a news refresh.
         if not force and not scan and NetworkMgr:isConnected() then
@@ -275,7 +298,7 @@ function Controller:_instance(force,scan)
                 if self.instance_list_owner~=owner then return end
                 self.instance_list_owner=nil
                 if not self.closed and self.kind=="instance_picker" and self.menu==current_menu and self.menu.switchItemTable then
-                    self.menu:switchItemTable("RSSHub 实例",self:_instanceRows(self.public_result))
+                    self.menu:switchItemTable(title,self:_instanceRows(self.public_result))
                 end
             end)
         end
@@ -287,7 +310,7 @@ function Controller:_instance(force,scan)
         if self.menu and self.menu.switchItemTable then
             local rows=self:_instanceRows(state)
             local first=math.min(#rows,((self.menu.page or 1)-1)*(self.menu.perpage or 14)+1)
-            self.menu:switchItemTable("RSSHub 实例",rows,first)
+            self.menu:switchItemTable(title,rows,first)
         end
     end
     Public.scan(owner,function(state)
@@ -297,10 +320,10 @@ function Controller:_instance(force,scan)
             if self.menu.switchItemTable then
                 local rows=self:_instanceRows(state)
                 local first=math.min(#rows,((self.menu.page or 1)-1)*(self.menu.perpage or 14)+1)
-                self.menu:switchItemTable("RSSHub 实例",rows,first)
+                self.menu:switchItemTable(title,rows,first)
             else
                 UIManager:close(self.menu);self.menu=nil
-                self:_menu("RSSHub 实例",self:_instanceRows(state),back,"instance_picker")
+                self:_menu(title,self:_instanceRows(state),back,"instance_picker")
             end
         end
     end,function(state)
@@ -328,17 +351,14 @@ function Controller:_customForm()
 end
 function Controller:_bindingMenu()
     local ssid=Instances.currentSSID()
-    local rows={{text="当前 Wi-Fi",mandatory=ssid or "设备未提供名称"},
-        {text="默认："..selection()},
-        {text="外出使用公共实例时，请先将公共实例设为默认",dim=true},
-        {text="按 Wi-Fi 名称绑定；读不到名称可改用本地可达模式",dim=true}}
+    local rows={{text="当前 Wi-Fi",mandatory=ssid or "设备未提供名称"}}
     for _,p in ipairs(profiles()) do
         local base=p.base
-        local rule=p.ssid or (p.reachable and "本地可达时使用" or "未绑定")
+        local rule=p.ssid or (p.reachable and "本地可达时使用" or "关闭")
         rows[#rows+1]={text=base,mandatory=rule,callback=function() self:_bindingActions(base,p) end}
     end
-    rows[#rows+1]={text="添加自定义实例",callback=function() self:_customForm() end}
-    self:_menu("Wi-Fi / 本地自动切换",rows,function()self:_instance(false)end,"bindings")
+    if #rows==1 then rows[#rows+1]={text="请先添加自定义实例",dim=true} end
+    self:_menu("本地自动切换",rows,function()self:_instance(false)end,"bindings")
 end
 function Controller:_bindingActions(base,profile)
     local function save(ssid,reachable)
@@ -454,7 +474,7 @@ function Controller:_form(r,back)
                 local name=(fields[1] or ""):match("^%s*(.-)%s*$")
                 local url,err=Catalog.buildURL("https://rsshub.app",fields[2])
                 local ctx=Hub.context(Config)
-                if url and not Hub.match(ctx,url) then url,err=Catalog.buildURL(selection(),fields[2]) end
+                if url and not Hub.match(ctx,url) and selection()~="original" then url,err=Catalog.buildURL(selection(),fields[2]) end
                 if name=="" or not url then toast(err or "请填写名称");return end
                 for _,f in ipairs(Config.getFeeds()) do
                     local _,path=Hub.match(ctx,url)
@@ -482,7 +502,7 @@ function Controller:_test(name,url,back)
     Worker:submit(owner,3,is_public and 35 or 20,function()
         if is_public then
             local result=Hub.run(ctx,feed,function(candidate)
-                return Parser.probeFeed(candidate,{block=4,total=9,limit=8*1024*1024})
+                return Parser.probeFeed(candidate)
             end)
             if not result.value then return nil,result.err end
             return {count=result.value.count,base=result.base}
@@ -512,9 +532,14 @@ function Controller:_test(name,url,back)
     if is_public then Hub.resolve(owner,ctx,submit) else submit() end
 end
 local UI={}
-function UI.open(on_change,failed_feeds,scan_failed)
-    local c=setmetatable({data=Catalog.load(),on_change=on_change,failed_feeds=failed_feeds},Controller)
-    if scan_failed=="instances" then c:_publicScan(false)
+function UI.open(on_change,failed_feeds,scan_failed,options)
+    options=options or {}
+    local picker=scan_failed=="picker"
+    local c=setmetatable({data=picker and {entries={},updated_at=0} or Catalog.load(),on_change=on_change,
+        failed_feeds=failed_feeds,picker_only=picker,on_close=options.on_close,on_choose=options.on_choose,
+        retry_selected=options.selected},Controller)
+    if picker then c:_instance(false)
+    elseif scan_failed=="instances" then c:_publicScan(false)
     elseif scan_failed=="alternatives" then c:_scan(currentFailures(failed_feeds),true)
     elseif scan_failed then c:_scan(currentFailures(failed_feeds)) else c:_root();c:_refresh(false) end
     return c

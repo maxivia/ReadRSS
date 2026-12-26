@@ -393,12 +393,13 @@ function QuickRSSUI:_refreshCurrent()
     self:_fetch(false,self.filter_feed)
 end
 
-function QuickRSSUI:_fetch(retry_only, source, record)
+function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
     if self._closed or self._refresh then return end
     local feeds
     if retry_only then
         local last=record or self._last_refresh or History.load()[1]
         feeds=History.currentFailures(last,Config.getFeeds())
+        if instance_override then feeds=Hub.eligible(feeds) end
         source=last and last.source
         if source and #feeds==1 then source=feeds[1].name end
     else
@@ -418,6 +419,8 @@ function QuickRSSUI:_fetch(retry_only, source, record)
     end
     local state={done=0, failed=0, total=#feeds, dirty=0, errors={},failed_feeds={},limited_hosts={},source=source}
     state.hub=Hub.context(Config)
+    state.hub.override=instance_override
+    state.hub_instances={}
     for _,feed in ipairs(feeds) do
         if Hub.match(state.hub,feed.url) then state.needs_hub=true;break end
     end
@@ -447,6 +450,7 @@ function QuickRSSUI:_fetch(retry_only, source, record)
         local hub_jobs={}
         for _, entry in ipairs(feeds) do
             local feed={name=entry.name,url=entry.url}
+            local origin=Hub.actualOrigin(state.hub,feed.url)
             local host=Network.host(feed.url:match("^https?://") and feed.url or ("https://"..feed.url))
             local attempt=0
             local is_hub=Hub.match(state.hub,feed.url)~=nil
@@ -457,20 +461,27 @@ function QuickRSSUI:_fetch(retry_only, source, record)
                 if settings.custom_dns then pcall(function() require("readrss/lib/dns").install() end) end
                 if is_hub then
                     return Hub.run(state.hub,feed,function(candidate)
-                        return Parser.fetchFeed(candidate,settings.items_per_feed,{block=4,total=9})
+                        return Parser.fetchFeed(candidate,settings.items_per_feed)
                     end)
                 end
                 return Parser.fetchFeed(feed,settings.items_per_feed)
             end,function(articles,err)
                 if self._closed or self._refresh~=state then return end
+                if not is_hub and origin then state.hub_instances[origin]=true end
                 if is_hub and articles then
                     local result=articles
+                    for _,a in ipairs(result.attempts or {}) do state.hub_instances[a.base]=true end
+                    if result.base then state.hub_instances[result.base]=true end
                     Hub.apply(state.hub,result)
                     if result.base and result.base~=result.origin then
                         state.switched[#state.switched+1]=feed.name.." → "..result.base
                     end
                     articles,err=result.value,result.err
-                    if not articles and #result.attempts>1 then
+                    if not articles and attempt==1 and not result.deferred and Network.retryable(err) then
+                        submit()
+                        return
+                    end
+                    if not articles and #result.attempts>0 then
                         local details={}
                         for _,a in ipairs(result.attempts) do details[#details+1]=a.base.."："..a.detail end
                         err=table.concat(details,"；")
@@ -531,7 +542,7 @@ function QuickRSSUI:_fetch(retry_only, source, record)
                 if self._closed or self._refresh~=state then return end
                 state.wait_hub_at=nil
                 state.hub_ready=true
-                state.hub_instance=state.hub.active
+                state.hub_instance=state.hub.active=="original" and "原订阅地址" or state.hub.active
                 if not self._reading then self:_updateTitle() end
                 for _,submit in ipairs(hub_jobs) do submit() end
             end)
@@ -646,72 +657,29 @@ end
 function QuickRSSUI:_openMenu()
     local dialog
     local item=MenuLabels.item
-    local section=MenuLabels.section
     local refreshing=self._refresh
-    local buttons = {
-            section("刷新与诊断"),
-            {
-                item(refreshing and Icons.STOP or Icons.FETCH,
-                    refreshing and ("停止更新 "..refreshLabel(refreshing)) or (self.filter_feed and "刷新当前订阅" or "刷新新闻"),function()
-                    UIManager:close(dialog)
-                    if self._refresh then
-                        self:_stopRefresh()
-                        self:_applyFilter(true)
-                        self:_notify("已停止，已加载文章保留")
-                    else UIManager:nextTick(function() self:_refreshCurrent() end) end
-                end),
-                item(Icons.RESULTS,"刷新结果",function()
-                    UIManager:close(dialog)
-                    require("readrss/ui/refresh_history_ui").open(self)
-                end),
-            },
-            {
-                item(Icons.RETRY,"重试失败源",function()
-                    UIManager:close(dialog)
-                    if self._refresh then self:_notify("当前正在刷新")
-                    else
-                        local last=self._last_refresh or History.load()[1]
-                        if #History.currentFailures(last,Config.getFeeds())>0 then UIManager:nextTick(function() self:_fetch(true) end)
-                        else self:_notify("没有需要重试的源") end
-                    end
-                end),
-                item(Icons.IMAGE,self.safe_thumbnails and "恢复封面" or "暂停封面",function()
-                    UIManager:close(dialog)
-                    self.safe_thumbnails=not self.safe_thumbnails
-                    Diagnostic.stage(self.safe_thumbnails and "thumbnail disabled for session" or "thumbnail enabled for session")
-                    self:_populateItems()
-                end,self.safe_thumbnails==true),
-            },
-            section("订阅"),
-            {
-                item(Icons.TRANSLATE,"RSSHub 中心",function() UIManager:close(dialog);self:_openCatalog() end),
-                item(Icons.FEEDS,"订阅源",function() UIManager:close(dialog);self:_openFeedList() end),
-            },
-            section("缓存管理"),
-            {
-                item(Icons.CLEAR,"清理已读",function() UIManager:close(dialog);self:_clearReadArticles() end),
-                item(Icons.CLEAR,"删除收藏",function() UIManager:close(dialog);self:_deleteSavedArticles() end),
-            },
-            {
-                item(Icons.CLEAR,"清空缓存",function() UIManager:close(dialog);self:_clearCache() end),
-            },
-            section("设置与关于"),
-            {
-                item(Icons.SETTINGS,"设置",function() UIManager:close(dialog);self:_openSettings() end),
-                item(Icons.INFO,"关于",function() UIManager:close(dialog);self:_openAbout() end),
-            },
-    }
-    if self.filter_feed and not refreshing then
-        table.insert(buttons,3,{item(Icons.FETCH,"刷新全部订阅",function()
-            UIManager:close(dialog)
-            UIManager:nextTick(function()
-                if self._refresh then self:_notify("正在刷新，请稍候") else self:_fetch() end
-            end)
-        end)})
+    local function close()UIManager:close(dialog)end
+    local function refresh()
+        close()
+        if self._refresh then
+            self:_stopRefresh();self:_applyFilter(true);self:_notify("已停止，已加载文章保留")
+        elseif self.filter_feed then
+            local scope
+            scope=ButtonDialog:new{title="刷新新闻",buttons={
+                {item(Icons.FETCH,"当前订阅",function()UIManager:close(scope);UIManager:nextTick(function()self:_refreshCurrent()end)end)},
+                {item(Icons.FETCH,"全部订阅",function()UIManager:close(scope);UIManager:nextTick(function()self:_fetch()end)end)},
+            }}
+            UIManager:show(scope)
+        else UIManager:nextTick(function()self:_refreshCurrent()end)end
     end
-    dialog=ButtonDialog:new{
-        title=Icons.SETTINGS.."  ReadRSS 菜单",title_align="center",width_factor=0.94,buttons=buttons,
+    local buttons={
+        {item(refreshing and Icons.STOP or Icons.FETCH,refreshing and ("停止更新 "..refreshLabel(refreshing)) or "刷新新闻",refresh)},
+        {item(Icons.RESULTS,"刷新结果",function()close();require("readrss/ui/refresh_history_ui").open(self)end)},
+        {item(Icons.FEEDS,"订阅管理",function()close();self:_openFeedList()end)},
+        {item(Icons.SETTINGS,"设置",function()close();self:_openSettings()end)},
+        {item(Icons.INFO,"关于",function()close();self:_openAbout()end)},
     }
+    dialog=ButtonDialog:new{title="ReadRSS",title_align="center",width_factor=0.84,buttons=buttons}
     UIManager:show(dialog)
 end
 
@@ -821,20 +789,13 @@ end
 -- Open the settings popup.  When it closes, re-render the feed list so
 -- toggling images takes effect immediately without a re-fetch.
 function QuickRSSUI:_openSettings()
-    local SettingsUI = require("readrss/ui/settings")
-    UIManager:show(SettingsUI:new{
-        on_close = function()
-            if #self.articles > 0 then
-                self:_populateItems()
-            end
-        end,
-    })
+    require("readrss/ui/settings").open(self)
 end
 
-function QuickRSSUI:_retryRecord(record)
+function QuickRSSUI:_retryRecord(record,instance_override)
     if self._refresh then self:_notify("当前正在刷新");return end
     if #History.currentFailures(record,Config.getFeeds())==0 then self:_notify("没有需要重新刷新的订阅源");return end
-    UIManager:nextTick(function() self:_fetch(true,nil,record) end)
+    UIManager:nextTick(function() self:_fetch(true,nil,record,instance_override) end)
 end
 
 function QuickRSSUI:_openCatalog(scan_failed,record)
@@ -847,16 +808,23 @@ end
 
 -- Open the feed management popup.
 function QuickRSSUI:_openFeedList()
-    local FeedListUI = require("readrss/ui/feed_list")
-    UIManager:show(FeedListUI:new{
-        reload_callback = function() self:_stopRefresh(); self:_cancelThumbs(); self:_loadFromCache() end,
+    require("readrss/ui/subscriptions").open(self)
+end
+
+function QuickRSSUI:_chooseRetryInstance(record,back)
+    if self._refresh then self:_notify("当前正在刷新");if back then back()end;return end
+    local eligible=Hub.eligible(History.currentFailures(record,Config.getFeeds()))
+    if #eligible==0 then self:_notify("没有可切换实例的失败订阅");if back then back()end;return end
+    require("readrss/ui/catalog_ui").open(nil,nil,"picker",{
+        on_close=back,on_choose=function(base) self:_retryRecord(record,base) end,
+        selected=record.hub_instance,
     })
 end
 
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.4\n"
+        text = "ReadRSS v1.0.5-test.1\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"

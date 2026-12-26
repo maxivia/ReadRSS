@@ -33,7 +33,7 @@ function Scan.start(owner,feeds,settings,callback,config,all_feeds,alternate_onl
             end
             if is_hub then
                 return Hub.run(state.hub,feed,function(candidate)
-                    return Parser.probeFeed(candidate,{block=4,total=9,limit=8*1024*1024})
+                    return Parser.probeFeed(candidate,alternate_only and {block=4,total=9,limit=8*1024*1024} or nil)
                 end,alternate_only)
             end
             return Parser.probeFeed(feed)

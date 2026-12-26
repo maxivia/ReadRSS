@@ -19,6 +19,12 @@ function History.snapshot(state)
         source=state.source and str(state.source,300) or nil,
         errors={},switched={},failed_feeds={},truncated=false}
     if type(state.hub_instance)=="string" then r.hub_instance=str(state.hub_instance,512) end
+    r.hub_instances={}
+    for key,value in pairs(state.hub_instances or {}) do
+        local base=type(key)=="string" and value==true and key or (type(key)=="number" and value or nil)
+        if type(base)=="string" and #r.hub_instances<64 then r.hub_instances[#r.hub_instances+1]=str(base,512) end
+    end
+    table.sort(r.hub_instances)
     if type(state.hub_health)=="table" then
         r.hub_health={total=n(state.hub_health.total),available=n(state.hub_health.available)}
     end

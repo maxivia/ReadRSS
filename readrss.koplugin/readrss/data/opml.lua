@@ -50,8 +50,9 @@ function OPML.read(path)
     path = path or OPML_FILE
     local f = io.open(path, "r")
     if not f then return nil end
-    local content = f:read("*a")
+    local content = f:read(8 * 1024 * 1024 + 1)
     f:close()
+    if not content or #content>8*1024*1024 then return nil end
 
     local feeds = {}
     -- Match every <outline …/> or <outline …> regardless of attribute order.
@@ -73,7 +74,7 @@ function OPML.write(path, feeds)
     local lines = {
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<opml version="1.0">',
-        '  <head><title>QuickRSS Feeds</title></head>',
+        '  <head><title>ReadRSS Feeds</title></head>',
         '  <body>',
     }
     for _, feed in ipairs(feeds) do
