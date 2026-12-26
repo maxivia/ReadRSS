@@ -241,10 +241,36 @@ function QuickRSSUI:init()
     Diagnostic.stage("cache and list ready")
 end
 
+-- Treat preparation, routing (when needed), finished feed jobs, and saving
+-- as one work stream. Render its fraction on the subscription-count scale.
+-- Waiting time contributes only to the bounded preparation stage; no timer
+-- can claim a completed feed or a completed refresh.
+local function refreshLabel(st)
+    local total=math.max(0,tonumber(st.total) or 0)
+    local network=st.network_ready and 1 or 0
+    local routing=st.hub_ready and 1 or 0
+    local now=os.time()
+    if network==0 and st.wait_network_at then
+        network=math.min(0.9,math.max(0,now-st.wait_network_at)/30)
+    end
+    if st.needs_hub and routing==0 and st.wait_hub_at then
+        routing=math.min(0.9,math.max(0,now-st.wait_hub_at)/4)
+    end
+    local units=total+2+(st.needs_hub and 1 or 0)
+    local done=math.max(0,tonumber(st.done) or 0)+network+routing+(st.finalized and 1 or 0)
+    local value=total>0 and math.floor(done*total/units+0.5) or 0
+    if not st.finalized and total>0 then value=math.min(total-1,value) end
+    if st.finalized then value=total end
+    -- A system-clock adjustment during Wi-Fi wait must not move the label backwards.
+    value=math.max(tonumber(st.progress_display) or 0,value)
+    st.progress_display=math.max(0,math.min(total,value))
+    return total.."-"..st.progress_display
+end
+
 function QuickRSSUI:_title()
     local st=self._refresh
     if st then
-        return Icons.FEEDS.." 更新 "..st.done.."/"..st.total.." · "..(st.source or "全部")
+        return Icons.FEEDS.." 更新中 · "..refreshLabel(st)
     end
     local prompt=PullRefresh.title(self._pull_stage,self.filter_feed)
     if prompt then return prompt end
@@ -392,6 +418,9 @@ function QuickRSSUI:_fetch(retry_only, source, record)
     end
     local state={done=0, failed=0, total=#feeds, dirty=0, errors={},failed_feeds={},limited_hosts={},source=source}
     state.hub=Hub.context(Config)
+    for _,feed in ipairs(feeds) do
+        if Hub.match(state.hub,feed.url) then state.needs_hub=true;break end
+    end
     state.switched={}
     state.started_at=os.time()
     self:_clearPull(true)
@@ -399,11 +428,22 @@ function QuickRSSUI:_fetch(retry_only, source, record)
     self:_updateTitle()
     self._thumb_failed={}
     if #self.articles==0 or (source and self.filter_feed==source and self.filtered and #self.filtered==0) then
-        self:_showStatus(source and "正在刷新当前订阅源…" or ("后台加载中 0 / "..#feeds))
+        self:_showStatus("正在更新…")
+    end
+    -- Only while actually waiting on preparation, update the small title
+    -- at most once per second. Identical rounded text causes no repaint.
+    local function watchPreparation()
+        if self._closed or self._refresh~=state then return end
+        if not state.wait_network_at and not state.wait_hub_at then return end
+        if not self._reading then self:_updateTitle() end
+        UIManager:scheduleIn(1,watchPreparation)
     end
     local function launch()
         if self._closed or self._refresh~=state or state.launched then return end
         state.launched=true
+        state.wait_network_at=nil
+        state.network_ready=true
+        if not self._reading then self:_updateTitle() end
         local hub_jobs={}
         for _, entry in ipairs(feeds) do
             local feed={name=entry.name,url=entry.url}
@@ -441,10 +481,6 @@ function QuickRSSUI:_fetch(retry_only, source, record)
                     submit()
                     return
                 end
-                state.done=state.done+1
-                if not self._reading and self.title_bar.setTitle and (state.done%3==0 or state.done==state.total) then
-                    self:_updateTitle()
-                end
                 if articles then
                     Merge.feed(self.articles,articles,Cache.loadDismissed(),os.time())
                     state.dirty=state.dirty+1
@@ -454,46 +490,60 @@ function QuickRSSUI:_fetch(retry_only, source, record)
                     state.errors[#state.errors+1]=feed.name..": "..detail
                     state.failed_feeds[#state.failed_feeds+1]=feed
                 end
+                state.done=state.done+1
                 local finished=state.done==state.total
                 -- Repaint in batches, not on each network response: e-ink friendly.
-                if #self.articles==0 and not self._reading then
-                    self:_showStatus("后台加载中 "..state.done.." / "..state.total)
-                elseif state.dirty>0 and (state.dirty>=3 or finished or not state.first) then
+                -- The title alone reports progress. Do not rebuild an empty
+                -- list just to change the count on every completed request.
+                if state.dirty>0 and (state.dirty>=3 or finished or not state.first) then
                     sortByDate(self.articles)
                     Cache.saveArticles(self.articles)
                     state.dirty=0
                     state.first=true
                     if not self._reading then self:_applyFilter(true) end
                 end
+                if not self._reading then self:_updateTitle() end
                 if finished then
                     if not self._reading then Merge.prune(self.articles,settings.items_per_feed,settings.max_cache_age_days,os.time(),state.source) end
-                    self._refresh=nil
-                    self:_updateTitle()
                     self._last_refresh=state
                     state.completed_at=os.time()
                     state.history_saved=History.append(state)
                     Cache.saveArticles(self.articles)
                     if Cache.pruneOrphanedBodies then Cache.pruneOrphanedBodies(self.articles,false) end
+                    state.finalized=true
+                    if not self._reading then self:_updateTitle() end
+                    self._refresh=nil
+                    self:_updateTitle()
                     if #self.articles==0 and not self._reading and not self.filter_feed then
                         self:_showStatus("暂无文章，请检查订阅源。\n下拉刷新。")
                     elseif not self._reading then self:_applyFilter(true) end
-                    self:_notify((state.source and "当前订阅刷新完成 " or "刷新完成 ")..(state.total-state.failed).."/"..state.total.."，失败 "..state.failed.." 个源")
+                    self:_notify(state.failed==0 and "更新完成"
+                        or (state.failed==state.total and "更新失败，请查看刷新结果。"
+                        or "更新结束，部分订阅未更新。请查看刷新结果。"))
                 end
             end)
             end
             if is_hub then hub_jobs[#hub_jobs+1]=submit else submit() end
         end
         if #hub_jobs>0 then
+            state.wait_hub_at=os.time()
             Hub.resolve(state,state.hub,function()
                 if self._closed or self._refresh~=state then return end
+                state.wait_hub_at=nil
+                state.hub_ready=true
                 state.hub_instance=state.hub.active
+                if not self._reading then self:_updateTitle() end
                 for _,submit in ipairs(hub_jobs) do submit() end
             end)
+            if not state.network_watching and state.wait_hub_at then watchPreparation() end
         end
     end
     local NetworkMgr=require("ui/network/manager")
     if NetworkMgr:isConnected() then launch()
     else
+        state.wait_network_at=os.time()
+        state.network_watching=true
+        watchPreparation()
         NetworkMgr:runWhenOnline(launch)
         UIManager:scheduleIn(30,function()
             if self._refresh==state and not state.launched and not self._closed then
@@ -602,7 +652,7 @@ function QuickRSSUI:_openMenu()
             section("刷新与诊断"),
             {
                 item(refreshing and Icons.STOP or Icons.FETCH,
-                    refreshing and ("停止 "..refreshing.done.."/"..refreshing.total) or (self.filter_feed and "刷新当前订阅" or "刷新新闻"),function()
+                    refreshing and ("停止更新 · "..refreshLabel(refreshing)) or (self.filter_feed and "刷新当前订阅" or "刷新新闻"),function()
                     UIManager:close(dialog)
                     if self._refresh then
                         self:_stopRefresh()
@@ -806,7 +856,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.4-test.3\n"
+        text = "ReadRSS v1.0.4-test.4\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"
@@ -945,7 +995,7 @@ function QuickRSSUI:_populateItems()
         self:_cancelThumbs()
         local message=self.filter_today and "今日暂无符合条件的新闻。" or "暂无符合条件的新闻。"
         if self._refresh then
-            message=message.."\n后台刷新中…"
+            message="正在更新…"
         elseif self.filter_feed then
             message=message.."\n下拉刷新当前订阅源"
         else
