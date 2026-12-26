@@ -8,8 +8,8 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 
 - [Stable v1.0.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4)
 - [Stable ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.4/readrss.koplugin-v1.0.4.zip)
-- [Latest test build v1.0.5-test.2](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.2)
-- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.2/readrss.koplugin-v1.0.5-test.2.zip)
+- [Latest test build v1.0.5-test.3](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5-test.3)
+- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5-test.3/readrss.koplugin-v1.0.5-test.3.zip)
 
 ## Features
 
@@ -17,6 +17,14 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 - Clean card layout and article typography optimized for e-ink.
 - Page-turn volume keys, customizable title and body fonts, lazy-loaded images, reading history and favorites.
 - Chinese UI, SimpleUI shortcuts, and independent settings and subscription storage.
+
+## New in v1.0.5-test.3 (pre-release)
+
+- Feed requests have longer bounded socket, transfer, and worker timeouts, without public-instance scans or timeout retry storms.
+- One optional local-instance availability check replaces Wi-Fi-name bindings. The saved default is used if the local instance is unavailable. Existing addresses are preserved; old name-only rules are not automatically enabled.
+- Refresh results show actual planned endpoints, returned/readable/new article counts, cache status when available, and local selection reasons. Share a bounded diagnostic report explicitly through the device, or copy/save it locally.
+- Frequently used non-secret RSSHub route parameters are remembered on the KOReader device after a confirmed subscription addition. Matching routes offer editable recent values, with clear controls. No account sync, saved credentials, or automatic external reporting.
+- 69 Lua files checked; 31 unit and 46 simulated integration checks passed. Physical-device verification is still required.
 
 ## New in v1.0.5-test.2 (pre-release)
 
