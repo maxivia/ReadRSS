@@ -41,6 +41,9 @@ function UI.open(view)
             end},
         }
         if #failures>0 then
+            rows[#rows+1]={text="重新扫描并刷新失败源",mandatory=tostring(#failures),bold=true,callback=function()
+                view:_retryRecord(record)
+            end}
             rows[#rows+1]={text="检测本次失败源",mandatory=tostring(#failures),callback=function()
                 view:_openCatalog(true,record)
             end}

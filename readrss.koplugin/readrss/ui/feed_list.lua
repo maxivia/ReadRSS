@@ -146,7 +146,7 @@ function FeedListUI:_populateFeeds()
 
     local feeds = Config.getFeeds()
     self._hub_types=Hub.context()
-    self._hub_custom=Config.getHubInstance and Config.getHubInstance()
+    self._hub_custom=Config.getLegacyHubInstance and Config.getLegacyHubInstance() or (Config.getHubInstance and Config.getHubInstance())
 
     if #feeds == 0 then
         table.insert(self.feed_list, CenterContainer:new{

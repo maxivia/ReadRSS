@@ -17,7 +17,7 @@ function Scan.start(owner,feeds,settings,callback,config,all_feeds,alternate_onl
         end
     end
     state.total=#queue
-    state.hub=Hub.context()
+    state.hub=Hub.context(config)
     local hub_jobs={}
     for i,feed in ipairs(queue) do
         local index=i

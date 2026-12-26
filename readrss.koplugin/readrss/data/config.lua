@@ -145,7 +145,7 @@ function Config.saveReaderSettings(s)
     settings():saveSetting("reader_settings", s):flush()
 end
 
-function Config.getHubInstance()
+function Config.getLegacyHubInstance()
     local saved=settings():readSetting("hub_instance")
     if type(saved)=="string" and saved~="" then return saved end
     local list=require("readrss/data/public_instances").list()
@@ -157,6 +157,32 @@ function Config.getHubInstance()
         if base and base:find(":1200",1,true) then return base end
     end
     return "https://rsshub.app"
+end
+-- Explicit public-instance choice. Older custom URLs remain in OPML and
+-- are never routed to the public pool; Auto is the safe default.
+function Config.getHubSelection()
+    local choice=settings():readSetting("hub_selection")
+    if type(choice)=="string" and choice~="auto" then
+        for _,base in ipairs(require("readrss/data/public_instances").list()) do
+            if choice==base then return choice end
+        end
+    end
+    return "auto"
+end
+function Config.saveHubSelection(choice)
+    if choice~="auto" then
+        local valid=false
+        for _,base in ipairs(require("readrss/data/public_instances").list()) do
+            if choice==base then valid=true;break end
+        end
+        if not valid then return nil,"实例已不在官方公共清单" end
+    end
+    settings():saveSetting("hub_selection",choice):flush()
+    return true
+end
+function Config.getHubInstance()
+    local selected=Config.getHubSelection()
+    return selected=="auto" and "https://rsshub.app" or selected
 end
 function Config.getHubLastAttempt()
     return settings():readSetting("hub_catalog_attempt")

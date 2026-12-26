@@ -6,11 +6,12 @@ local Hub={}
 local Public=require("readrss/data/public_instances")
 -- Restrict automatic routing to the official documentation's public list.
 -- A manually configured self-hosted instance is not a public destination.
-function Hub.context()
+function Hub.context(config)
     local bases=Public.list()
     local listed={}
     for _,b in ipairs(bases) do listed[b]=true end
-    return {bases=bases,known=Public.known(),listed=listed,limited={},transport_failures={}}
+    local selected=config and config.getHubSelection and config.getHubSelection()
+    return {bases=bases,known=Public.known(),listed=listed,limited={},transport_failures={},selected=selected~="auto" and selected or nil}
 end
 function Hub.applyHealth(ctx,state)
     ctx.known=Public.known()
@@ -20,6 +21,9 @@ function Hub.applyHealth(ctx,state)
     end
     for _,r in ipairs(state.ranked) do ctx.bases[#ctx.bases+1]=r.base end
     ctx.preferred=nil
+    for _,r in ipairs(state.ranked) do
+        if r.base==ctx.selected then ctx.preferred=r.base;break end
+    end
 end
 function Hub.prepare(owner,ctx,callback,progress)
     Public.scan(owner,function(state) Hub.applyHealth(ctx,state);callback(state) end,progress)

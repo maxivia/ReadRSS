@@ -28,6 +28,14 @@ local Controller={}
 Controller.__index=Controller
 local function toast(text) UIManager:show(Notification:new{text=text}) end
 local function nameOf(r) return r.site.." · "..r.name end
+local function selection() return Config.getHubSelection and Config.getHubSelection() or "auto" end
+local function shortBase(base) return (base:gsub("^https?://","")) end
+local function section(text)
+    -- Native Menu supports text background and bold; keep sections visually
+    -- distinct without implementing another scrolling/layout system.
+    local ok,blit=pcall(require,"ffi/blitbuffer")
+    return {text=text,bold=true,dim=not ok,text_bgcolor=ok and blit.COLOR_LIGHT_GRAY or nil}
+end
 local function currentFailures(failed)
     local existing={}
     for _,f in ipairs(Config.getFeeds()) do existing[f.url]=f end
@@ -41,6 +49,7 @@ function Controller:_close()
     self.closed=true
     Worker:cancel(self)
     if self.scan_owner then Worker:cancel(self.scan_owner);self.scan_owner=nil end
+    if self.instance_owner then Worker:cancel(self.instance_owner);self.instance_owner=nil end
     if self.changed and self.on_change then self.on_change() end
 end
 function Controller:_menu(title,items,back,kind)
@@ -66,34 +75,15 @@ end
 function Controller:_rootItems()
     local count=#self.data.entries
     local updated=self.data.updated_at>0 and os.date("%Y-%m-%d",self.data.updated_at) or "未更新"
+    local selected=selection()
     local rows={
-        {text="搜索订阅源",mandatory=tostring(count),callback=function() self:_searchDialog() end},
-        {text="RSSHub 实例",mandatory=Config.getHubInstance(),callback=function() self:_instance() end},
-        {text=self.updating and "正在自动更新目录…" or "更新官方目录",mandatory=updated,
+        section("功能设置"),
+        {text="搜索订阅源",mandatory=tostring(count),bold=true,callback=function() self:_searchDialog() end},
+        {text="RSSHub 实例",mandatory=selected=="auto" and "自动选择" or shortBase(selected),bold=true,callback=function() self:_instance(false) end},
+        {text=self.updating and "正在自动更新目录…" or "更新官方目录",mandatory=updated,bold=true,
             callback=function() self:_root();self:_refresh(true) end},
+        section("订阅分类"),
     }
-    rows[#rows+1]={text="检测当前网络可用源",mandatory="已订阅",callback=function()
-        self:_scan(Config.getFeeds())
-    end}
-    if self.failed_feeds and #self.failed_feeds>0 then
-        rows[#rows+1]={text="检测上次失败源",mandatory=tostring(#self.failed_feeds),callback=function()
-            self:_scan(currentFailures(self.failed_feeds))
-        end}
-    end
-    local eligible=Hub.eligible(currentFailures(self.failed_feeds))
-    if #eligible>0 then
-        rows[#rows+1]={text="检查失败 RSSHub 的备用路径",mandatory=tostring(#eligible),
-            callback=function() self:_scan(eligible,true) end}
-    end
-    if self.scan_result then
-        rows[#rows+1]={text="最近检测结果",mandatory=self.scan_result.available.."/"..self.scan_result.total,
-            callback=function() self:_scanResults(self.scan_result) end}
-    end
-    rows[#rows+1]={text="检测公共实例",mandatory=tostring(#Public.list()),callback=function() self:_publicScan(false) end}
-    if self.public_result then
-        rows[#rows+1]={text="公共实例检测结果",mandatory=self.public_result.available.."/"..self.public_result.total,
-            callback=function()self:_publicResults(self.public_result)end}
-    end
     local counts=Catalog.categories(self.data.entries)
     local seen={}
     local function add(c)
@@ -203,74 +193,112 @@ function Controller:_refresh(force)
         end
     end)
 end
-function Controller:_instance()
-    local dialog
-    dialog=InputDialog:new{
-        title="RSSHub 实例地址",input=Config.getHubInstance(),input_hint="https://rsshub.app",
-        buttons={{
-            {text="取消",id="close",callback=function() UIManager:close(dialog);self:_root() end},
-            {text="保存",is_enter_default=true,callback=function()
-                local base=Catalog.normaliseBase(dialog:getInputText())
-                if not base then toast("请输入有效的 HTTP 或 HTTPS 实例地址");return end
-                Config.saveHubInstance(base);UIManager:close(dialog);self:_root()
-                toast("已设置新增订阅实例；公共实例自动选择，原订阅不变")
-            end},
-        }},
+function Controller:_stopInstanceScan()
+    if self.instance_owner then
+        Worker:cancel(self.instance_owner);self.instance_owner=nil
+    end
+end
+function Controller:_chooseInstance(base)
+    self:_stopInstanceScan()
+    local ok,err=Config.saveHubSelection(base)
+    if not ok then toast(err or "保存失败");self:_instance(false);return end
+    self:_root()
+    toast(base=="auto" and "已启用自动选择公共实例" or "已设为优先实例；不可用时自动切换")
+end
+function Controller:_instanceRows(state)
+    local selected=selection()
+    local checked={}
+    for _,r in pairs(state and state.results or {}) do checked[r.base]=r end
+    local bases=Public.list()
+    local rows={
+        {text="自动选择（推荐）",bold=selected=="auto",mandatory=selected=="auto" and "已选择" or nil,
+            callback=function() self:_chooseInstance("auto") end},
+        {text=self.instance_owner and ("正在检测 "..(state and state.done or 0).."/"..(state and state.total or #bases)) or "当前网络检测",
+            mandatory=state and (state.available.."/"..state.total.." 可连接") or (NetworkMgr:isConnected() and "待检测" or "未连接"),
+            callback=function() self:_instance(false) end},
+        {text="更新官方实例列表并检测",mandatory=Public.date(),callback=function() self:_instance(true) end},
+        {text="订阅源检测与诊断",callback=function() self:_stopInstanceScan();self:_diagnostics() end},
+        section("公共实例 · 点选为优先"),
     }
-    UIManager:show(dialog);dialog:onShowKeyboard()
+    table.sort(bases,function(a,b)
+        local x,y=checked[a],checked[b]
+        local function rank(r) return not r and 1 or (r.ok and 0 or 2) end
+        local rx,ry=rank(x),rank(y)
+        if rx~=ry then return rx<ry end
+        if rx==0 and x.ms~=y.ms then return x.ms<y.ms end
+        return a<b
+    end)
+    for _,base in ipairs(bases) do
+        local address=base
+        local r=checked[base]
+        local status=r and (r.ok and (tostring(r.ms).." ms") or "未连通") or "未检测"
+        local chosen=selected==address
+        rows[#rows+1]={text=(chosen and "✓  " or "")..shortBase(address),bold=chosen,
+            mandatory=status,mandatory_dim=r and not r.ok or false,
+            callback=function() self:_chooseInstance(address) end}
+    end
+    if state and state.update_err then
+        rows[#rows+1]={text="官方清单更新失败，已保留缓存",dim=true}
+    end
+    return rows
+end
+function Controller:_instance(force)
+    self:_stopInstanceScan()
+    self.public_result=nil
+    local online=NetworkMgr:isConnected()
+    local owner={}
+    if online then self.instance_owner=owner end
+    local function back()self:_stopInstanceScan();self:_root()end
+    self:_menu("RSSHub 公共实例",self:_instanceRows(nil),back,"instance_picker")
+    if not online then return end
+    local function repaint(state)
+        if self.closed or self.instance_owner~=owner or self.kind~="instance_picker" then return end
+        self.public_result=state
+        if self.menu and self.menu.switchItemTable then
+            local rows=self:_instanceRows(state)
+            local first=math.min(#rows,((self.menu.page or 1)-1)*(self.menu.perpage or 14)+1)
+            self.menu:switchItemTable("RSSHub 公共实例",rows,first)
+        end
+    end
+    Public.scan(owner,function(state)
+        if self.closed or self.instance_owner~=owner then return end
+        self.public_result=state;self.instance_owner=nil
+        if self.kind=="instance_picker" and self.menu then
+            if self.menu.switchItemTable then
+                local rows=self:_instanceRows(state)
+                local first=math.min(#rows,((self.menu.page or 1)-1)*(self.menu.perpage or 14)+1)
+                self.menu:switchItemTable("RSSHub 公共实例",rows,first)
+            else
+                UIManager:close(self.menu);self.menu=nil
+                self:_menu("RSSHub 公共实例",self:_instanceRows(state),back,"instance_picker")
+            end
+        end
+    end,function(state)
+        if state.done%3==0 and state.done<state.total then repaint(state) end
+    end,force==true)
 end
 function Controller:_publicScan(force)
-    if not NetworkMgr:isConnected() then self:_root();toast("当前网络未连接");return end
-    local owner={}
-    self.scan_owner=owner
-    local function cancel()
-        if self.scan_owner==owner then self.scan_owner=nil;Worker:cancel(owner) end
-        self:_root()
-    end
-    local function rows(state)
-        return {
-            {text="正在检测公共实例 "..state.done.." / "..state.total},
-            {text="可连接 "..state.available},
-            {text="以文石当前网络为准；不加载任何文章"},
-            {text="停止检测",callback=cancel},
-        }
-    end
-    self:_menu("RSSHub 公共实例检测",rows({done=0,total=#Public.list(),available=0}),cancel,"public_scan")
-    Public.scan(owner,function(state)
-        if self.closed or self.scan_owner~=owner then return end
-        self.scan_owner=nil;self.public_result=state
-        if self.menu then UIManager:close(self.menu);self.menu=nil end
-        self:_publicResults(state)
-    end,function(state)
-        if self.closed or self.scan_owner~=owner then return end
-        if state.done%3==0 and self.menu and self.menu.switchItemTable then
-            self.menu:switchItemTable("RSSHub 公共实例检测",rows(state))
-        end
-    end,force)
+    self:_instance(force)
 end
-function Controller:_publicResults(state)
+function Controller:_diagnostics()
     local rows={
-        {text="当前网络可连接 "..state.available.." / "..state.total},
-        {text="官方实例列表",mandatory=Public.date()},
-        {text="重新扫描",callback=function()self:_publicScan(false)end},
-        {text="更新官方实例列表并扫描",callback=function()self:_publicScan(true)end},
-        {text="返回订阅中心",callback=function() self:_root()end},
+        {text="检测当前网络可用源",mandatory="已订阅",callback=function() self:_scan(Config.getFeeds()) end},
     }
-    if state.update_err then rows[#rows+1]={text="列表更新失败，已使用上次有效列表"} end
-    for _,r in ipairs(state.ranked) do
-        rows[#rows+1]={text=r.base:gsub("^https://",""),mandatory=tostring(r.ms).." ms"}
+    local failed=currentFailures(self.failed_feeds)
+    if #failed>0 then
+        rows[#rows+1]={text="检测上次失败源",mandatory=tostring(#failed),callback=function() self:_scan(failed) end}
     end
-    for _,r in ipairs(state.results) do
-        if not r.ok then
-            local row=r
-            rows[#rows+1]={text=row.base:gsub("^https://",""),mandatory="未连通",callback=function()
-                self:_publicResults(state)
-                local detail=require("readrss/data/network").describeError(row.error)
-                UIManager:show(TextViewer:new{title=row.base,text=detail.."\n\n这里只检查实例连通性，具体新闻路由还需实际读取 RSS。"})
-            end}
-        end
+    local eligible=Hub.eligible(failed)
+    if #eligible>0 then
+        rows[#rows+1]={text="检查失败 RSSHub 的备用路径",mandatory=tostring(#eligible),
+            callback=function() self:_scan(eligible,true) end}
     end
-    self:_menu("公共实例检测结果",rows,function()self:_root()end,"public_results")
+    if self.scan_result then
+        rows[#rows+1]={text="最近检测结果",mandatory=self.scan_result.available.."/"..self.scan_result.total,
+            callback=function() self:_scanResults(self.scan_result) end}
+    end
+    rows[#rows+1]={text="返回公共实例",callback=function() self:_instance(false) end}
+    self:_menu("订阅源检测",rows,function()self:_instance(false)end,"diagnostics")
 end
 function Controller:_searchDialog()
     local dialog
@@ -353,7 +381,7 @@ function Controller:_test(name,url,back)
         Worker:cancel(owner);UIManager:close(dialog);back()
     end}}}}
     UIManager:show(dialog)
-    local ctx=Hub.context()
+    local ctx=Hub.context(Config)
     local feed={name=name,url=url}
     local is_public=Hub.match(ctx,url)~=nil
     local function submit()
@@ -392,7 +420,7 @@ end
 local UI={}
 function UI.open(on_change,failed_feeds,scan_failed)
     local c=setmetatable({data=Catalog.load(),on_change=on_change,failed_feeds=failed_feeds},Controller)
-    if scan_failed=="instances" then c:_publicScan(false)
+    if scan_failed=="instances" then c:_instance(false)
     elseif scan_failed=="alternatives" then c:_scan(currentFailures(failed_feeds),true)
     elseif scan_failed then c:_scan(currentFailures(failed_feeds)) else c:_root();c:_refresh(false) end
     return c

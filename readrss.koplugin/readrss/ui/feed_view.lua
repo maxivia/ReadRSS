@@ -368,11 +368,11 @@ function QuickRSSUI:_refreshCurrent()
     self:_fetch(false,self.filter_feed)
 end
 
-function QuickRSSUI:_fetch(retry_only, source)
+function QuickRSSUI:_fetch(retry_only, source, record)
     if self._closed or self._refresh then return end
     local feeds
     if retry_only then
-        local last=self._last_refresh or History.load()[1]
+        local last=record or self._last_refresh or History.load()[1]
         feeds=History.currentFailures(last,Config.getFeeds())
         source=last and last.source
         if source and #feeds==1 then source=feeds[1].name end
@@ -392,7 +392,7 @@ function QuickRSSUI:_fetch(retry_only, source)
         return
     end
     local state={done=0, failed=0, total=#feeds, dirty=0, errors={},failed_feeds={},limited_hosts={},source=source}
-    state.hub=Hub.context()
+    state.hub=Hub.context(Config)
     state.switched={}
     state.started_at=os.time()
     self:_clearPull(true)
@@ -789,6 +789,12 @@ function QuickRSSUI:_openSettings()
     })
 end
 
+function QuickRSSUI:_retryRecord(record)
+    if self._refresh then self:_notify("当前正在刷新");return end
+    if #History.currentFailures(record,Config.getFeeds())==0 then self:_notify("没有需要重新刷新的订阅源");return end
+    UIManager:nextTick(function() self:_fetch(true,nil,record) end)
+end
+
 function QuickRSSUI:_openCatalog(scan_failed,record)
     if scan_failed and self._refresh then self:_notify("当前正在刷新");return end
     local CatalogUI=require("readrss/ui/catalog_ui")
@@ -808,7 +814,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.4-test.1\n"
+        text = "ReadRSS v1.0.4-test.2\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"
