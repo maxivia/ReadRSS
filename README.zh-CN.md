@@ -1,8 +1,10 @@
 # ReadRSS
 
-## v1.0.5 · 正式版（12月27日修订）
+## v1.0.6 · 正式版
 
-[正式版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5/readrss.koplugin-v1.0.5.zip)
+独立新版本号，方便 Storefront 识别升级；包含 1.0.5 修订版的完整订阅一致性修复，保留现有 ReadRSS 数据。
+
+[正式版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.6) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.6/readrss.koplugin-v1.0.6.zip)
 
 - 订阅管理、筛选、刷新、导入、RSSHub 添加和失败源退订统一读取订阅文件，以原订阅 URL 区分。
 - 退订后立即从普通新闻、筛选及后续刷新中移除；保留历史缓存、已读记录及收藏。无需清空数据。

@@ -6,9 +6,9 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 
 ## Downloads
 
-- [Stable v1.0.5](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5)
-- [Stable ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.5/readrss.koplugin-v1.0.5.zip)
-- [Previous stable v1.0.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.4)
+- [Stable v1.0.6](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.6)
+- [Stable ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.6/readrss.koplugin-v1.0.6.zip)
+- [Previous stable v1.0.5](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5)
 
 ## Features
 
@@ -17,7 +17,9 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 - Page-turn volume keys, customizable title and body fonts, lazy-loaded images, reading history and favorites.
 - Chinese UI, SimpleUI shortcuts, and independent settings and subscription storage.
 
-## New in v1.0.5 (stable, revised 2026-12-27)
+## New in v1.0.6 (stable)
+
+This release packages the v1.0.5 subscription consistency fixes under a new version so update managers can detect the upgrade. No reset or migration from QuickRSS is required; existing ReadRSS data is preserved.
 
 - One authoritative subscription list: filters, refresh scopes, imports, catalog additions, and failed-source unsubscribe use the original subscription URL.
 - Unsubscribed sources and their news disappear immediately from active filters and ordinary news, even when old cache exists. Favorites, read state and refresh history are retained.
