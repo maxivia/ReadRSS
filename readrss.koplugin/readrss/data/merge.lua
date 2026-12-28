@@ -1,5 +1,24 @@
 -- Preserve references held by the reader, read/saved flags, and cached media.
 local Merge = {}
+local Date=require("readrss/data/date")
+-- Publication date governs the rolling window. Fall back to the first fetch
+-- for undated/invalid/future-dated articles, which must not live forever.
+function Merge.fresh(a,days,now)
+    if a.saved or not days or days<=0 then return true end
+    local fetched=tonumber(a.fetched_at) or now
+    local published=Date.parse(a.date)
+    local stamp=published and published<=now and published or math.min(fetched,now)
+    return stamp>=now-days*86400
+end
+function Merge.expire(list,days,now)
+    local n=1
+    for _,a in ipairs(list) do
+        if Merge.fresh(a,days,now) or a._body_pin then list[n]=a;n=n+1 end
+    end
+    local count=#list-n+1
+    for i=#list,n,-1 do list[i]=nil end
+    return count
+end
 local function key(a)
     if a.link and a.link ~= "" then return a.link end
     return (a.identity_url or a.source or "") .. "|" .. (a.title or "") .. "|" .. (a.date or "")

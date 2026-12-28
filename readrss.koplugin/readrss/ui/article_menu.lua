@@ -77,8 +77,8 @@ function ArticleMenu.show(article, articles, on_change, on_fulltext)
                         break
                     end
                 end
-                Cache.saveArticles(articles)
-                Cache.cleanOrphanedImages(articles)
+                local saved=Cache.saveArticles(articles)
+                if saved~=false then Cache.cleanOrphanedImages(articles) end
                 if on_change then on_change() end
             end }},
     }

@@ -1,4 +1,7 @@
-ReadRSS v1.0.6 正式版 | 订阅、筛选、刷新状态统一
+ReadRSS v1.0.7-test.1 测试版 | 图片与 15 天缓存优化
+升级前如需要保留超期文章，请备份 koreader/readrss 数据目录。升级无需清空订阅或收藏。
+设置 → 缓存管理 → 缓存保留天数（默认 15 天，可调整）；收藏不自动过期。
+图片按需后台缓存，断网可重新打开已缓存图片；失败点击单图重试。
 1. 完全退出 KOReader。
 2. 将旧 plugins/readrss.koplugin 备份至插件目录外。老版改装 quickrss.koplugin 可移出插件目录。
 3. 新建 koreader/readrss 文件夹。需要继承订阅时，从 quickrss 复制 feeds.opml 和 settings.lua；

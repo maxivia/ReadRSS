@@ -333,13 +333,24 @@ function ArticleReader:_buildHtml()
 
     -- Banner image rendered inside the HTML content
     if article_images_enabled and self.article.image_url then
-        local fname = Images.getCachedImage(self.article.image_url)
+        local cover_url=Images.normalizeURL(self.article.image_url,self.article.link)
+        local fname = Images.getCachedImage(cover_url)
         if fname and admit(fname) then
             banner_name=fname
             table.insert(content_parts,
                 '<a class="img-link" href="readrss-img:' .. fname .. '">'
                 .. '<img src="' .. fname .. '" style="width:100%">'
                 .. '</a>')
+        elseif cover_url then
+            local in_body=false
+            for _,url in ipairs(Images.urls(self.article.content,self.article.link)) do
+                if url==cover_url then in_body=true;break end
+            end
+            if not in_body then
+                self._unloaded_images=self._unloaded_images+1
+                self._remote_image_links[self._unloaded_images]=cover_url
+                table.insert(content_parts,'<p><a href="readrss-load-img:'..self._unloaded_images..'">'..ImageStatus.label(self._image_state)..'</a></p>')
+            end
         end
     end
 
@@ -415,7 +426,7 @@ function ArticleReader:_buildHtml()
 
         -- Strip explicit width/height/style attrs so CSS max-width takes effect,
         -- then download remote images and rewrite src to local filenames.
-        body = Images.localizeImages(Images.constrainImages(body), true)
+        body = Images.localizeImages(Images.constrainImages(body), true,self.article.link)
         -- Remove the already-rendered banner before charging its duplicate
         -- to the inline pixel budget (otherwise a deferred placeholder could
         -- also survive the old after-admission duplicate check).
@@ -429,11 +440,16 @@ function ArticleReader:_buildHtml()
                 if Images.safeFile(IMAGE_DIR.."/"..src) then
                     return '<p><a href="readrss-img:'..src..'">'..ImageStatus.label("cached")..'</a></p>'
                 end
-                return '<p>图片过大或格式不支持，已暂缓显示。</p>' 
+                if self.article.image_url and Images.cacheNames(self.article.image_url)[src] then
+                    self._unloaded_images=self._unloaded_images+1
+                    self._remote_image_links[self._unloaded_images]=self.article.image_url
+                    return '<p><a href="readrss-load-img:'..self._unloaded_images..'">'..ImageStatus.label(self._image_state)..'</a></p>'
+                end
+                return '<p>图片缓存缺失、过大或格式不支持。</p>' 
             end
             if src and src:match("^https?://") then
                 self._unloaded_images=self._unloaded_images+1
-                self._remote_image_links[self._unloaded_images]=src
+                self._remote_image_links[self._unloaded_images]=Images.normalizeURL(src,self.article.link) or src
                 return '<p><a href="readrss-load-img:'..self._unloaded_images..'">'..ImageStatus.label(self._image_state)..'</a></p>'
             end
             return ""
@@ -542,7 +558,7 @@ function ArticleReader:_onLinkTapped(link)
         if self._image_state=="loading" or self._image_state=="pending" then
             UIManager:show(Notification:new{text="加载图片中…"})
         else
-            self:_loadAssets(false,true)
+            self:_loadAssets(false,true,self._remote_image_links[tonumber(remote_id)])
         end
         return
     end
@@ -694,7 +710,7 @@ function ArticleReader:_updateImageState(state,force_reflow)
     end
 end
 
-function ArticleReader:_loadAssets(force,images_only)
+function ArticleReader:_loadAssets(force,images_only,target_url)
     if self._reader_closed then return end
     if self._asset_busy and (not force or self._asset_busy=="manual") then
         if force or images_only then UIManager:show(Notification:new{text="正在加载，请稍候"}) end
@@ -731,39 +747,77 @@ function ArticleReader:_loadAssets(force,images_only)
     local input={}
     for k,v in pairs(article) do input[k]=v end
     local original_content,original_text,original_image=article.content,article.full_text,article.image_url
+    local function active()
+        return not self._reader_closed and self._asset_generation==generation
+    end
+    local function persist()
+        local ok,saved=pcall(Cache.saveArticles,self.all_articles or self.articles or {article})
+        if not ok or saved==false then Diagnostic.stage("asset cache save failed") end
+    end
+    -- Full-text and each image are independent network tasks. A slow or
+    -- failing image cannot discard other downloads or the enriched body.
+    local function loadImages()
+        if not active() then return end
+        if not settings.article_images_enabled then
+            self._asset_busy=nil;self:_updateImageState("finished");return
+        end
+        local urls=target_url and {target_url} or Images.urls(article.content,article.link,article.image_url)
+        local missing={}
+        for _,url in ipairs(urls) do
+            local cached=Images.getCachedImage(url)
+            if not cached then missing[#missing+1]=url
+            elseif Images.normalizeURL(article.image_url,article.link)==url then article.image_path=IMAGE_DIR.."/"..cached end
+        end
+        local i,changed,failed=1,0,false
+        local function nextImage()
+            if not active() then return end
+            local url=missing[i]
+            if not url then
+                self._asset_busy=nil
+                self:_updateImageState(failed and "failed" or "finished",changed>0)
+                if changed>0 then persist() end
+                return
+            end
+            Worker:submit(self,3,22,function()
+                Network.applyCustomDNS(settings)
+                return Images.downloadImage(url,article.link)
+            end,function(fname,err)
+                if not active() then return end
+                if fname then
+                    if Images.normalizeURL(article.image_url,article.link)==url then article.image_path=IMAGE_DIR.."/"..fname end
+                    changed=changed+1
+                    -- Coalesce native HTML rebuilds: first successful image,
+                    -- then every three, and at the end.
+                    if i<#missing and (changed==1 or changed%3==0) then self:_updateImageState("loading",true) end
+                elseif err then failed=true end
+                i=i+1
+                nextImage()
+            end)
+        end
+        nextImage()
+    end
+    if not force and not settings.fulltext_enabled then loadImages();return end
     stage("asset worker queued")
     Worker:submit(self,3,45,function()
         Network.applyCustomDNS(settings)
-        local a=Parser.enrichArticle(input,settings,force)
-        if settings.article_images_enabled then
-            if a.image_url then
-                local fname=Images.downloadImage(a.image_url)
-                if fname then a.image_path=IMAGE_DIR.."/"..fname end
-            end
-            a.content=Images.localizeImages(Images.constrainImages(a.content or ""), false)
-        end
-        return a
+        return Parser.enrichArticle(input,settings,force)
     end,function(a)
-        if self._reader_closed or self._asset_generation~=generation then return end
-        self._asset_busy=nil
+        if not active() then return end
         stage("asset worker returned; result="..tostring(a~=nil))
         if force then UIManager:show(Notification:new{text=a and a._qr_enriched and "已获取更完整的正文" or "未获取到更完整的正文，保留原内容"}) end
-        if not a then self:_updateImageState("failed");return end
-        local same_body=article.content==original_content and article.full_text==original_text
-        local body_changed=same_body and (a.content~=article.content or a.full_text~=article.full_text)
-        local same_image=article.image_url==original_image
-        local changed=body_changed or (same_image and (a.image_path~=article.image_path or a.image_url~=article.image_url))
-        if body_changed then article._body_dirty=true;self._body_unavailable=false end
-        for _, field in ipairs({"content","full_text","snippet","image_url","image_path","_qr_enriched"}) do
-            local body=field=="content" or field=="full_text" or field=="snippet" or field=="_qr_enriched"
-            if a[field]~=nil and (body and same_body or not body and same_image) then article[field]=a[field] end
+        if a then
+            local same_body=article.content==original_content and article.full_text==original_text
+            local body_changed=same_body and (a.content~=article.content or a.full_text~=article.full_text)
+            local same_image=article.image_url==original_image
+            if body_changed then article._body_dirty=true;self._body_unavailable=false end
+            for _,field in ipairs({"content","full_text","snippet","image_url","_qr_enriched"}) do
+                local body=field~="image_url"
+                if a[field]~=nil and (body and same_body or not body and same_image) then article[field]=a[field] end
+            end
+            article.image_url=Images.normalizeURL(article.image_url,article.link) or Images.urls(article.content,article.link)[1]
+            if body_changed then persist();self:_updateImageState("loading",true) end
         end
-        local ok,saved=pcall(Cache.saveArticles,self.all_articles or self.articles or {article})
-        self:_updateImageState("finished",changed)
-        if not ok or saved==false then
-            Diagnostic.stage("asset cache save failed")
-            if not self._reader_closed then UIManager:show(Notification:new{text="正文已加载，但缓存保存失败。"}) end
-        end
+        loadImages()
     end)
 end
 

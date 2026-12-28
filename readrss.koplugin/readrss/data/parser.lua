@@ -221,7 +221,7 @@ function Parser.fetchFeed(feed, limit, options)
     if not result then return nil,parse_err end
     local articles=result.articles
     local readable=#articles
-    while #articles>limit do table.remove(articles) end
+    while limit and #articles>limit do table.remove(articles) end
     local cache_status
     for k,v in pairs(headers or {}) do
         if type(k)=="string" and k:lower()=="rsshub-cache-status" and type(v)=="string" then
@@ -253,8 +253,7 @@ function Parser.enrichArticle(art, settings, force)
             art.content=html
             art.full_text=htmlToText(html)
             art.snippet=snippetText(art.full_text)
-            art.image_url=art.image_url or html:match('<img[^>]+src%s*=%s*"(https?://[^"]+)"')
-                or html:match("<img[^>]+src%s*=%s*'(https?://[^']+)'")
+            art.image_url=art.image_url or require("readrss/data/images").urls(html,art.link)[1]
             art._qr_enriched=true
         end
     end
@@ -295,7 +294,7 @@ local function extractThumbnailUrl(raw, content)
         end
     end
     -- Fall back to first remote <img> found in the HTML body
-    return firstImageUrl(content)
+    return nil -- caller uses the same lazy/relative-source extractor as the reader
 end
 
 -- Safely coerce a value that may be a string or a single-element table to a
@@ -418,7 +417,8 @@ function Parser.parse(raw_xml, probe_only)
             snippet   = snippetText(plain),
             full_text = plain,    -- paragraph-aware plain text (fallback)
             content   = content,  -- raw HTML for the article reader
-            image_url = extractThumbnailUrl(raw, content),
+            image_url = require("readrss/data/images").normalizeURL(extractThumbnailUrl(raw, content),link)
+                or require("readrss/data/images").urls(content,link)[1],
         }
         if Content.readable(entry) then articles[#articles+1]=entry end
     end

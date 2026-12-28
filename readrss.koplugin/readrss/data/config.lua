@@ -11,7 +11,7 @@
 -- Public API:
 --   Config.getFeeds()                    → { { name, url }, … }
 --   Config.saveFeeds(feeds)              saves and flushes to disk
---   Config.getArticleSettings()          → { items_per_feed, max_cache_age_days }
+--   Config.getArticleSettings()          → { max_cache_age_days, ... }
 --   Config.saveArticleSettings(s)        saves and flushes to disk
 --   Config.getReaderSettings()           → { font_face, font_size, line_spacing }
 --   Config.saveReaderSettings(s)         saves and flushes to disk
@@ -31,8 +31,7 @@ local DEFAULT_FEEDS = {
 }
 
 local DEFAULT_ARTICLE_SETTINGS = {
-    items_per_feed         = 20,    -- most-recent articles to keep per feed
-    max_cache_age_days     = 10,    -- treat cache as empty after this many days (0 = never)
+    max_cache_age_days     = 15,    -- rolling retention of ordinary articles
     thumbnails_enabled     = true,  -- download and display feed-list thumbnails
     article_images_enabled = true,  -- download and display images inside articles
     card_font_size         = 14,    -- base font size for article cards in feed list
@@ -160,15 +159,18 @@ function Config.getArticleSettings()
     if saved and saved.custom_dns ~= nil then
         cdns = saved.custom_dns
     end
-    -- Numeric fields also need nil-checks: `0 or default` would use the default,
-    -- which silently breaks max_cache_age_days = 0 ("Never expire").
+    -- Preserve user preferences before validating the retention window.
     local function num(key)
         if saved and saved[key] ~= nil then return saved[key] end
         return DEFAULT_ARTICLE_SETTINGS[key]
     end
+    local days=tonumber(num("max_cache_age_days"))
+    -- Migrate the old shipped default and unlimited value; keep other explicit
+    -- positive choices. After saving, 10 days is again a valid explicit choice.
+    if not (saved and saved.retention_v2) and (days==10 or days==0) then days=15 end
+    days=math.max(1,math.min(365,math.floor(days or 15)))
     return {
-        items_per_feed         = num("items_per_feed"),
-        max_cache_age_days     = num("max_cache_age_days"),
+        max_cache_age_days     = days,
         thumbnails_enabled     = thumb,
         article_images_enabled = art_img,
         card_font_size         = num("card_font_size"),
@@ -179,6 +181,7 @@ function Config.getArticleSettings()
 end
 
 function Config.saveArticleSettings(s)
+    s.retention_v2=true
     settings():saveSetting("article_settings", s):flush()
 end
 

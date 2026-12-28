@@ -413,6 +413,17 @@ function QuickRSSUI:_saveRefreshCache(state)
     state.cache_save_failed=false
     return true
 end
+function QuickRSSUI:_applyRetention()
+    if self._reading then return end
+    if self._refresh then self:_stopRefresh() end
+    local removed=Merge.expire(self.articles,Config.getArticleSettings().max_cache_age_days,os.time())
+    if removed>0 then
+        self:_cancelThumbs()
+        local ok,result=pcall(Cache.saveArticles,self.articles)
+        if ok and result~=false and Cache.cleanOrphanedImages then Cache.cleanOrphanedImages(self.articles,false) end
+        self:_applyFilter(true)
+    end
+end
 function QuickRSSUI:_pruneSuccessful(state,settings)
     local scope=state.updated_sources or {}
     if self._reading then
@@ -423,7 +434,8 @@ function QuickRSSUI:_pruneSuccessful(state,settings)
     local pending=self._deferred_prune
     self._deferred_prune=nil
     for source in pairs(pending or {}) do scope[source]=true end
-    Merge.prune(self.articles,settings.items_per_feed,settings.max_cache_age_days,os.time(),scope)
+    Merge.expire(self.articles,settings.max_cache_age_days,os.time())
+    if settings.items_per_feed then Merge.prune(self.articles,settings.items_per_feed,nil,os.time(),scope) end
 end
 
 -- Background refresh. Keep the old list visible, never block the UI on HTTP.
@@ -581,6 +593,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                     local merged=protectedStep("merge feed",function()
                         -- Stamp the original subscription, not the switched RSSHub host.
                         for _,art in ipairs(articles) do SubscriptionIndex.attach(art,feed) end
+                        Merge.expire(articles,settings.max_cache_age_days,os.time())
                         local _,count=Merge.feed(self.articles,articles,Cache.loadDismissed(),os.time())
                         added=count or 0
                     end)
@@ -625,8 +638,8 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                     self:_saveRefreshCache(state)
                     local ok,saved=protectedStep("save history",function()return History.append(state)end)
                     state.history_saved=ok and saved or false
-                    if Cache.pruneOrphanedBodies and not state.cache_save_failed then
-                        protectedStep("prune bodies",function()Cache.pruneOrphanedBodies(self.articles,false)end)
+                    if Cache.cleanOrphanedImages and not state.cache_save_failed and not self._reading then
+                        protectedStep("prune media",function()Cache.cleanOrphanedImages(self.articles,false)end)
                     end
                     state.finalized=true
                     if not self._reading then protectedStep("final progress",function()self:_updateTitle()end) end
@@ -700,6 +713,7 @@ function QuickRSSUI:_queueThumbnails(articles, first, last, settings)
     if self._thumb_signature~=signature then
         self:_cancelThumbs()
         self._thumb_signature=signature
+        self._thumb_failed={}
     end
     self._thumb_owner=self._thumb_owner or {}
     self._thumb_pending=self._thumb_pending or {}
@@ -710,9 +724,9 @@ function QuickRSSUI:_queueThumbnails(articles, first, last, settings)
         if url and not a.image_path and not self._thumb_pending[url] and not self._thumb_failed[url] then
             local owner=self._thumb_owner
             self._thumb_pending[url]=true
-            Worker:submit(owner, 2, 12, function()
+            Worker:submit(owner, 2, 22, function()
                 Network.applyCustomDNS(settings)
-                return Images.downloadImage(url)
+                return Images.downloadImage(url,a.link)
             end,function(fname)
                 if self._closed or self._thumb_owner~=owner then return end
                 self._thumb_pending[url]=nil
@@ -841,7 +855,8 @@ function QuickRSSUI:_clearCache()
         ok_callback = function()
             self:_stopRefresh()
             self:_cancelThumbs()
-            local saved = Cache.clearCache()
+            local ok,saved = pcall(Cache.clearCache)
+            if not ok or not saved then self:_notify("清理失败，原缓存已保留。");return end
             self.articles      = saved
             self.filtered      = nil
             self.filter_feed   = nil
@@ -891,8 +906,8 @@ function QuickRSSUI:_clearReadArticles()
             end
             Cache.saveDismissed(dismissed)
             self.articles = kept
-            Cache.saveArticles(self.articles)
-            Cache.cleanOrphanedImages(self.articles)
+            local saved=Cache.saveArticles(self.articles)
+            if saved~=false then Cache.cleanOrphanedImages(self.articles) end
             self:_applyFilter()
         end,
     })
@@ -926,8 +941,8 @@ function QuickRSSUI:_deleteSavedArticles()
                 end
             end
             self.articles = kept
-            Cache.saveArticles(self.articles)
-            Cache.cleanOrphanedImages(self.articles)
+            local saved=Cache.saveArticles(self.articles)
+            if saved~=false then Cache.cleanOrphanedImages(self.articles) end
             self.filter_saved = false
             self:_updateFilterButton()
             self:_applyFilter()
@@ -974,7 +989,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.6\n"
+        text = "ReadRSS v1.0.7-test.1\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"
@@ -1151,7 +1166,7 @@ function QuickRSSUI:_populateItems()
     Diagnostic.stage("rendering list page "..tostring(self.show_page))
     for i = start_idx, end_idx do
         local art=articles[i]
-        if not self.safe_thumbnails and art.image_path and lfs.attributes(art.image_path,"mode")~="file" then art.image_path=nil end
+        if not self.safe_thumbnails and art.image_path and (lfs.attributes(art.image_path,"mode")~="file" or not Images.safeFile(art.image_path,4000000)) then art.image_path=nil end
         if art_settings.thumbnails_enabled and art.image_url then
             local cached=Images.getCachedImage(art.image_url)
             if cached then art.image_path=Images.IMAGE_DIR.."/"..cached end
@@ -1185,10 +1200,12 @@ function QuickRSSUI:_populateItems()
                             on_close=function()
                                 self._reading=false
                                 if self._closed then return end
+                                local needs_cleanup=self._deferred_prune~=nil
                                 if self._deferred_prune then
                                     self:_pruneSuccessful({updated_sources={}},Config.getArticleSettings())
                                 end
-                                Cache.saveArticles(self.articles)
+                                local saved=Cache.saveArticles(self.articles)
+                                if needs_cleanup and saved~=false and Cache.cleanOrphanedImages then Cache.cleanOrphanedImages(self.articles,false) end
                                 self:_updateTitle()
                                 self:_applyFilter(true)
                             end,
@@ -1303,7 +1320,11 @@ function QuickRSSUI:onClose()
     self:_closeMainMenu()
     self:_stopRefresh()
     self:_cancelThumbs()
-    protectedStep("close cache",function()Cache.saveArticles(self.articles)end)
+    protectedStep("close cache",function()
+        Merge.expire(self.articles,Config.getArticleSettings().max_cache_age_days,os.time())
+        local saved=Cache.saveArticles(self.articles)
+        if saved~=false and Cache.cleanOrphanedImages then Cache.cleanOrphanedImages(self.articles,false) end
+    end)
     UIManager:close(self)
     if self.free then self:free() end
     self.articles=nil;self.filtered=nil

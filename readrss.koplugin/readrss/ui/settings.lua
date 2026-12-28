@@ -26,7 +26,7 @@ function M.open(view,on_close)
         back()
         UIManager:show(SpinWidget:new{title_text=label,value=Config.getArticleSettings()[key],
             value_min=min,value_max=max,value_step=step,default_value=default,
-            callback=function(spin)set(key,spin.value);changed(); if cacheMenu and cacheMenu.switchItemTable then cacheMenu:switchItemTable("缓存管理",cacheRows()) end end})
+            callback=function(spin)set(key,spin.value);if key=="max_cache_age_days" and view._applyRetention then view:_applyRetention() end;changed(); if cacheMenu and cacheMenu.switchItemTable then cacheMenu:switchItemTable("缓存管理",cacheRows()) end end})
     end
     local function fulltextURL()
         local d
@@ -72,9 +72,8 @@ function M.open(view,on_close)
     cacheRows=function()
         local s=Config.getArticleSettings()
         return {
-            Nav.row("每源文章数量",tostring(s.items_per_feed),function()number("每源文章数量","items_per_feed",5,100,5,20,cache)end),
-            Nav.row("缓存保留天数",s.max_cache_age_days==0 and "不限" or tostring(s.max_cache_age_days).." 天",
-                function()number("缓存保留天数","max_cache_age_days",0,365,1,10,cache)end),
+            Nav.row("缓存保留天数",tostring(s.max_cache_age_days).." 天",
+                function()number("缓存保留天数","max_cache_age_days",1,365,1,15,cache)end),
             Nav.section("清理"),
             Nav.row("清理已读",nil,function()cache();view:_clearReadArticles()end),
             Nav.row("清空缓存",nil,function()cache();view:_clearCache()end),

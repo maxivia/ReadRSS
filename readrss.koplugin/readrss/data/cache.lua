@@ -15,6 +15,7 @@ local LuaSettings = require("luasettings")
 local logger      = require("logger")
 local Content = require("readrss/data/content")
 local Memory = require("readrss/data/memory")
+local Merge = require("readrss/data/merge")
 
 local CACHE_FILE = DataStorage:getDataDir() .. "/readrss/cache.lua"
 local IMAGE_DIR  = Images.IMAGE_DIR
@@ -60,6 +61,10 @@ local function writeBody(art)
     local images={}
     for name in data:gmatch('[Ss][Rr][Cc]%s*=%s*"(%x+%.%a+)"') do images[name]=true end
     for name in data:gmatch("[Ss][Rr][Cc]%s*=%s*'(%x+%.%a+)'") do images[name]=true end
+    for _,url in ipairs(Images.urls(data,art.link,art.image_url)) do
+        for name in pairs(Images.cacheNames(url)) do images[name]=true end
+    end
+    art._images_indexed=true
     art._body_images=images
     art._body_ref=ref
     art._body_dirty=nil
@@ -88,6 +93,13 @@ function Cache.hydrate(art)
     f:close()
     if not a or not b or #a~=n or #b~=m then return false end
     art.content,art.full_text=a,b
+    art._images_indexed=true
+    art._body_images=art._body_images or {}
+    for name in a:gmatch('[Ss][Rr][Cc]%s*=%s*"(%x+%.%a+)"') do art._body_images[name]=true end
+    for name in a:gmatch("[Ss][Rr][Cc]%s*=%s*'(%x+%.%a+)'") do art._body_images[name]=true end
+    for _,url in ipairs(Images.urls(a,art.link,art.image_url)) do
+        for name in pairs(Images.cacheNames(url)) do art._body_images[name]=true end
+    end
     return true
 end
 function Cache.releaseBody(art)
@@ -130,6 +142,7 @@ end
 -- old cache may contain absolute image paths: map only a simple local filename
 -- into the new data folder, never read/write the original quickrss directory.
 local function fixImage(art)
+    art.image_url=Images.normalizeURL(art.image_url,art.link) or art.image_url
     if type(art.image_path)~="string" then art.image_path=nil;return end
     local name=art.image_path:match("([^/]+)$")
     if name and name:match("^%x+%.%a+$") and lfs.attributes(IMAGE_DIR.."/"..name,"mode")=="file" then
@@ -140,20 +153,28 @@ function Cache.loadArticles(max_age_days)
     local all=settings():readSetting("articles") or {}
     if type(all)~="table" then error("Invalid article cache") end
     local legacy=false
+    local now=os.time()
     for _,art in ipairs(all) do
         if type(art)=="table" then
             fixImage(art)
+            if not tonumber(art.fetched_at) then art.fetched_at=now;legacy=true end
             if art.content~=nil or art.full_text~=nil then legacy=true end
         end
     end
     -- One-time conversion of a manually copied cache; the original directory
     -- remains untouched. Do not discard any old saved articles.
-    if legacy then Cache.saveArticles(all) end
     max_age_days=tonumber(max_age_days)
-    local cutoff=max_age_days and max_age_days>0 and os.time()-max_age_days*86400 or nil
     local fresh={}
     for _,art in ipairs(all) do
-        if type(art)=="table" and (not cutoff or art.saved or (tonumber(art.fetched_at) or 0)>=cutoff) then fresh[#fresh+1]=art end
+        if type(art)=="table" and Merge.fresh(art,max_age_days,now) then fresh[#fresh+1]=art end
+    end
+    if #fresh~=#all or legacy then
+        local ok,result=pcall(Cache.saveArticles,fresh)
+        -- Do not remove body/image files until the index has been persisted.
+        if ok and result~=false and Cache.cleanOrphanedImages then
+            local cleaned,err=pcall(Cache.cleanOrphanedImages,fresh,false)
+            if not cleaned then logger.warn("ReadRSS: retention media cleanup failed",err) end
+        end
     end
     return fresh
 end
@@ -169,49 +190,12 @@ function Cache.clearCache()
         end
     end
 
-    settings()
-        :saveSetting("articles", #saved > 0 and saved or nil)
-        :saveSetting("dismissed", nil)
-        :flush()
-    local keep_bodies={}
-    for _,art in ipairs(saved) do if validRef(art._body_ref) then keep_bodies[art._body_ref]=true end end
-    if lfs.attributes(BODY_DIR,"mode")=="directory" then
-        for name in lfs.dir(BODY_DIR) do
-            if validRef(name) and not keep_bodies[name] then os.remove(BODY_DIR.."/"..name) end
-        end
-    end
-    -- Reset the in-memory handle so next load re-reads from disk cleanly
-    _settings = nil
-
-    -- Build set of image files still needed by saved articles
-    local keep = {}
-    for _, art in ipairs(saved) do
-        for name in pairs(art._body_images or {}) do keep[name]=true end
-        if art.image_path then
-            local fname = art.image_path:match("([^/]+)$")
-            if fname then keep[fname] = true end
-        end
-        if art.content then
-            for fname in art.content:gmatch('[Ss][Rr][Cc]%s*=%s*"([^"/]+)"') do
-                keep[fname] = true
-            end
-            for fname in art.content:gmatch("[Ss][Rr][Cc]%s*=%s*'([^'/]+)'") do
-                keep[fname] = true
-            end
-        end
-    end
-
-    local ok = lfs.attributes(IMAGE_DIR, "mode") == "directory"
-    if not ok then return saved end
-    for fname in lfs.dir(IMAGE_DIR) do
-        if fname ~= "." and fname ~= ".." and not keep[fname] then
-            local path = IMAGE_DIR .. "/" .. fname
-            local removed, err = os.remove(path)
-            if not removed then
-                logger.warn("QuickRSS: could not remove cached image:", path, err)
-            end
-        end
-    end
+    local result=Cache.saveArticles(saved)
+    if result==false then return nil,"缓存保存失败" end
+    settings():saveSetting("dismissed", nil):flush()
+    local ok,err=pcall(Cache.cleanOrphanedImages,saved,true)
+    if not ok then logger.warn("ReadRSS: media cleanup failed",err) end
+    _settings=nil
     return saved
 end
 
@@ -239,20 +223,30 @@ function Cache.pruneOrphanedBodies(articles,immediate)
     for name in lfs.dir(BODY_DIR) do
         if validRef(name) and not keep[name] then
             local age=lfs.attributes(BODY_DIR.."/"..name,"modification")
-            -- Keep recent orphans for rollback after ordinary retention; an
-            -- explicit delete removes unreferenced bodies immediately.
+            -- Non-immediate callers may preserve recent orphans for rollback.
             if immediate or type(age)=="number" and os.time()-age>7*86400 then
                 os.remove(BODY_DIR.."/"..name)
             end
         end
     end
 end
-function Cache.cleanOrphanedImages(articles)
+function Cache.cleanOrphanedImages(articles,immediate)
+    if immediate==nil then immediate=true end
     Cache.pruneOrphanedBodies(articles,true)
     -- Build a set of filenames still in use (thumbnails + inline images)
     local live = {}
+    local complete=true
     for _, art in ipairs(articles) do
+        -- Legacy index may have raw remote sources but no image references.
+        -- Index once without keeping the article hydrated.
+        if not art._images_indexed and validRef(art._body_ref) and not art._body_pin then
+            local was_inline=art.content~=nil or art.full_text~=nil
+            if Cache.hydrate(art) then art._images_indexed=true else complete=false end
+            art._body_pin=nil
+            if not was_inline then Cache.releaseBody(art) end
+        end
         for name in pairs(art._body_images or {}) do live[name]=true end
+        for name in pairs(Images.cacheNames(art.image_url)) do live[name]=true end
         if art.image_path then
             local fname = art.image_path:match("([^/]+)$")
             if fname then live[fname] = true end
@@ -268,12 +262,16 @@ function Cache.cleanOrphanedImages(articles)
         end
     end
 
+    if not complete then return end
     -- Walk IMAGE_DIR and remove anything not in the live set
     local ok = lfs.attributes(IMAGE_DIR, "mode") == "directory"
     if not ok then return end
 
     for fname in lfs.dir(IMAGE_DIR) do
-        if fname ~= "." and fname ~= ".." and not live[fname] then
+        local path=IMAGE_DIR.."/"..fname
+        local age=lfs.attributes(path,"modification")
+        local abandoned=fname:match("^%x+%.%a+%.[%w%.]+%.tmp$") and type(age)=="number" and os.time()-age>600
+        if abandoned or fname:match("^%x+%.%a+$") and not live[fname] and (immediate or type(age)=="number" and os.time()-age>600) then
             local path = IMAGE_DIR .. "/" .. fname
             local removed, err = os.remove(path)
             if removed then
