@@ -2,21 +2,22 @@
 
 An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](https://github.com/qewer33/quickrss.koplugin). Designed for reading news on devices such as BOOX.
 
-[Full Chinese documentation](https://github.com/maxivia/ReadRSS/blob/main/README.zh-CN.md)
+[Full Chinese documentation](https://github.com/maxivia/ReadRSS/blob/test/v1.0.7-test.2/README.zh-CN.md)
 
 
-## New in v1.0.7-test.1 (pre-release)
+## New in v1.0.7-test.2 (pre-release)
 
 - One rolling article retention window, default 15 days (Settings → Cache management, adjustable from 1 to 365 days). Uses publication date, or first fetch time for undated/invalid dates. No per-feed article-count cap. Starred articles are exempt. The feed server still determines available history; this is local retention, not backfill.
 - Reuse disk-cached covers and inline images across sessions. Preserve original HTML image URLs, resolve lazy/relative image sources, repair corrupt cache files, and download each missing image separately with a bounded deadline. A failed image does not block the rest; tapping an unloaded image retries just that URL.
+- Checked atomic index replacement and copy-on-write article bodies prevent cleanup when open, write, flush, close, rename or supported sync operations fail. Recover a valid legacy index backup; refuse to overwrite an unreadable index.
 - Remove expired article bodies and orphaned media after saving the index; keep favorite/shared media and existing memory/pixel limits. A short grace period protects in-flight downloads.
 
-73 Lua files syntax-checked; 36 unit and 52 simulated integration checks passed. Physical BOOX testing is pending. Back up the local ReadRSS data before first use if older non-starred articles matter.
+75 Lua files syntax-checked; 39 unit and 52 simulated integration checks passed. Physical BOOX testing is pending. Back up the local ReadRSS data before first use if older non-starred articles matter.
 
 ## Downloads
 
-- [Pre-release v1.0.7-test.1](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.1)
-- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.7-test.1/readrss.koplugin-v1.0.7-test.1.zip)
+- [Pre-release v1.0.7-test.2](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.2)
+- [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.7-test.2/readrss.koplugin-v1.0.7-test.2.zip)
 
 - [Stable v1.0.6](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.6)
 - [Stable ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.6/readrss.koplugin-v1.0.6.zip)

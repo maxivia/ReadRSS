@@ -35,7 +35,7 @@ function N.get(url, opts)
         socketutil:set_timeout(math.min(opts.block or 5,remaining),remaining)
         local ok,result,code,headers,status=pcall(http.request,{
             url=current, method="GET",redirect=false,
-            headers={["user-agent"]="ReadRSS/1.0.7-test.1 (KOReader)",
+            headers={["user-agent"]="ReadRSS/1.0.7-test.2 (KOReader)",
                 accept=opts.accept or "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.5",
                 ["accept-encoding"]="identity",
                 -- Only the origin, never article paths, query strings or credentials.

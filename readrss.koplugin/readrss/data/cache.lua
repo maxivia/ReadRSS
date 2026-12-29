@@ -11,7 +11,7 @@
 local DataStorage = require("datastorage")
 local Images      = require("readrss/data/images")
 local lfs         = require("libs/libkoreader-lfs")
-local LuaSettings = require("luasettings")
+local Atomic = require("readrss/data/atomic_file")
 local logger      = require("logger")
 local Content = require("readrss/data/content")
 local Memory = require("readrss/data/memory")
@@ -23,12 +23,53 @@ local BODY_DIR = DataStorage:getDataDir() .. "/readrss/bodies"
 lfs.mkdir(DataStorage:getDataDir().."/readrss")
 lfs.mkdir(BODY_DIR)
 
+-- Keep the existing file format. Unlike LuaSettings:open(), fail closed
+-- when a present index and its recovery copy cannot be read.
 local _settings
+local _can_prune=false
+local function readIndex(path)
+    local mode,_,code=lfs.attributes(path,"mode")
+    if not mode then
+        -- ENOENT means first run; permission errors must not become empty data.
+        return nil,code==2
+    end
+    if mode~="file" then return nil,false end
+    local ok,value=pcall(dofile,path)
+    if ok and type(value)=="table" and (value.articles==nil or type(value.articles)=="table") then
+        local count=0
+        for k,row in pairs(value.articles or {}) do
+            if type(k)~="number" or k%1~=0 or k<1 or type(row)~="table" then return nil,false end
+            count=count+1
+        end
+        if count~=#(value.articles or {}) then return nil,false end
+        return value,false
+    end
+    return nil,false
+end
 local function settings()
     if not _settings then
-        _settings = LuaSettings:open(CACHE_FILE)
+        local primary,missing=readIndex(CACHE_FILE)
+        if primary then _settings=primary
+        else
+            local backup,backup_missing=readIndex(CACHE_FILE..".old")
+            if backup then _settings=backup
+            elseif missing and backup_missing then _settings={}
+            else error("ReadRSS: unreadable article index; refusing to overwrite") end
+        end
     end
     return _settings
+end
+local function commit(articles,dismissed)
+    _can_prune=false
+    local data={}
+    for k,v in pairs(settings()) do data[k]=v end
+    data.articles=articles
+    data.dismissed=dismissed
+    local ok,err=Atomic.writeTable(CACHE_FILE,data)
+    if not ok then logger.warn("ReadRSS: article index save failed",err);return false end
+    _settings=data
+    _can_prune=true
+    return true
 end
 
 local Cache = {}
@@ -47,15 +88,13 @@ end
 local function writeBody(art)
     local data=type(art.content)=="string" and art.content or ""
     local plain=type(art.full_text)=="string" and art.full_text or ""
-    local ref=validRef(art._body_ref) and art._body_ref or newRef()
+    -- Copy-on-write: the previous index must keep referencing the old body
+    -- until its replacement has been committed.
+    local ref=newRef()
     local path=BODY_DIR.."/"..ref
-    local f=io.open(path..".tmp","wb")
-    if not f then return false end
-    local ok=f:write(tostring(#data),"\n",tostring(#plain),"\n",data,plain)
-    local closed=f:close()
-    if not ok or not closed or not os.rename(path..".tmp",path) then
-        os.remove(path..".tmp");return false
-    end
+    if not Atomic.write(path,function(f)
+        return f:write(tostring(#data),"\n",tostring(#plain),"\n",data,plain)
+    end) then return false end
     art._body_size=#data
     art._body_readable=Content.readable(art)
     local images={}
@@ -110,7 +149,9 @@ function Cache.releaseBody(art)
     end
 end
 
-function Cache.saveArticles(articles)
+function Cache.saveArticles(articles,clear_dismissed)
+    _can_prune=false
+    local current=settings()
     local now=os.time()
     -- Persist the small list index rather than serializing every HTML document
     -- at every feed completion. Body revisions use atomic write/rename.
@@ -135,7 +176,9 @@ function Cache.saveArticles(articles)
             if offloaded and not art._body_pin then Cache.releaseBody(art) end
         end
     end
-    return settings():saveSetting("articles",index):flush()
+    local dismissed=current.dismissed
+    if clear_dismissed then dismissed=nil end
+    return commit(index,dismissed)
 end
 
 -- Copying the legacy quickrss folder to readrss is a manual operation. A copied
@@ -150,7 +193,7 @@ local function fixImage(art)
     else art.image_path=nil end
 end
 function Cache.loadArticles(max_age_days)
-    local all=settings():readSetting("articles") or {}
+    local all=settings().articles or {}
     if type(all)~="table" then error("Invalid article cache") end
     local legacy=false
     local now=os.time()
@@ -171,10 +214,11 @@ function Cache.loadArticles(max_age_days)
     if #fresh~=#all or legacy then
         local ok,result=pcall(Cache.saveArticles,fresh)
         -- Do not remove body/image files until the index has been persisted.
-        if ok and result~=false and Cache.cleanOrphanedImages then
+        if ok and result==true and Cache.cleanOrphanedImages then
             local cleaned,err=pcall(Cache.cleanOrphanedImages,fresh,false)
             if not cleaned then logger.warn("ReadRSS: retention media cleanup failed",err) end
         end
+        if not ok or result~=true then return all end
     end
     return fresh
 end
@@ -182,7 +226,7 @@ end
 -- Wipes the article cache and all cached images, preserving saved articles.
 -- After this call loadArticles() returns only saved articles until the next fetch.
 function Cache.clearCache()
-    local all = settings():readSetting("articles") or {}
+    local all = settings().articles or {}
     local saved = {}
     for _, art in ipairs(all) do
         if art.saved then
@@ -190,9 +234,8 @@ function Cache.clearCache()
         end
     end
 
-    local result=Cache.saveArticles(saved)
+    local result=Cache.saveArticles(saved,true)
     if result==false then return nil,"缓存保存失败" end
-    settings():saveSetting("dismissed", nil):flush()
     local ok,err=pcall(Cache.cleanOrphanedImages,saved,true)
     if not ok then logger.warn("ReadRSS: media cleanup failed",err) end
     _settings=nil
@@ -202,19 +245,17 @@ end
 -- Returns the set of dismissed article links (articles the user deleted after
 -- reading).  These are excluded from future fetches so they don't reappear.
 function Cache.loadDismissed()
-    return settings():readSetting("dismissed") or {}
+    return settings().dismissed or {}
 end
 
 -- Persists the dismissed link set.
 function Cache.saveDismissed(dismissed)
-    settings()
-        :saveSetting("dismissed", dismissed)
-        :flush()
+    return commit(settings().articles or {},dismissed)
 end
 
 -- Deletes image files in IMAGE_DIR that are not referenced by any article.
 -- Called after every fetch so the image cache doesn't grow unboundedly.
-function Cache.pruneOrphanedBodies(articles,immediate)
+local function pruneOrphanedBodies(articles,immediate)
     local keep={}
     for _,art in ipairs(articles or {}) do
         if validRef(art._body_ref) then keep[art._body_ref]=true end
@@ -232,7 +273,18 @@ function Cache.pruneOrphanedBodies(articles,immediate)
 end
 function Cache.cleanOrphanedImages(articles,immediate)
     if immediate==nil then immediate=true end
-    Cache.pruneOrphanedBodies(articles,true)
+    if not _can_prune then return false end
+    local disk=readIndex(CACHE_FILE)
+    if not disk then return false end
+    local legacy,_,code=lfs.attributes(CACHE_FILE..".old","mode")
+    -- Retire only a superseded legacy recovery index after the current one
+    -- was safely committed. If removal is denied, do not collect its media.
+    if (legacy or code~=2) and not os.remove(CACHE_FILE..".old") then return false end
+    local retained={}
+    for _,art in ipairs(articles or {}) do retained[#retained+1]=art end
+    for _,art in ipairs(disk.articles or {}) do retained[#retained+1]=art end
+    articles=retained
+    pruneOrphanedBodies(articles,true)
     -- Build a set of filenames still in use (thumbnails + inline images)
     local live = {}
     local complete=true
@@ -253,6 +305,9 @@ function Cache.cleanOrphanedImages(articles,immediate)
         end
         -- Inline images already localized into content HTML
         if art.content then
+            for _,url in ipairs(Images.urls(art.content,art.link,art.image_url)) do
+                for name in pairs(Images.cacheNames(url)) do live[name]=true end
+            end
             for fname in art.content:gmatch('[Ss][Rr][Cc]%s*=%s*"([^"/]+)"') do
                 live[fname] = true
             end

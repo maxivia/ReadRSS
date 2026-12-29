@@ -7,13 +7,11 @@ stub("datastorage",{getDataDir=function()return root end})
 stub("libs/libkoreader-lfs",lfs)
 stub("logger",{warn=function()end,dbg=function()end})
 local stores={}
-local fail=false
 stub("luasettings",{open=function(_,path)
     local state=stores[path] or {};stores[path]=state
     return {readSetting=function(_,k)return state[k]end,
         saveSetting=function(self,k,v)self.pending=self.pending or {};self.pending[k]={v};return self end,
         flush=function(self)
-            if fail then self.pending=nil;return false end
             for k,v in pairs(self.pending or {}) do state[k]=v[1] end
             self.pending=nil;return self
         end}
@@ -90,9 +88,17 @@ many[#many+1]={source="failed",fetched_at=now-16*86400}
 assert(Merge.expire(many,15,now)==1 and #many==90)
 local pending=art("pending",20,b)
 assert(Cache.saveArticles({pending}))
-fail=true
-assert(#Cache.loadArticles(15)==0)
+local path=root.."/readrss/cache.lua"
+local oldopen=io.open
+io.open=function(p,mode)
+    if p==path..".tmp" and mode=="wb" then return nil,"disk full" end
+    return oldopen(p,mode)
+end
+assert(#Cache.loadArticles(15)==1)
+assert(Cache.cleanOrphanedImages({},true)==false)
 assert(lfs.attributes(root.."/readrss/bodies/"..pending._body_ref))
-fail=false
-print("PASS: 90 same-source articles retained, failed source also expires, failed index save cannot delete old body files")
+io.open=oldopen
+assert(#dofile(path).articles==1)
+assert(#Cache.loadArticles(15)==0)
+print("PASS: 90 same-source articles retained, failed source also expires, real failed index write cannot delete old body files")
 os.execute("rm -rf "..root)

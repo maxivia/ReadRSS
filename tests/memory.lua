@@ -4,15 +4,8 @@ local function stub(name,value) package.preload[name]=function()return value end
 local root=os.tmpname()
 os.remove(root);os.execute("mkdir -p "..root.."/readrss")
 stub("datastorage",{getDataDir=function()return root end})
-stub("libs/libkoreader-lfs",{mkdir=function(s)os.execute("mkdir -p "..s)end,attributes=function(p)
-    local f=io.open(p,"rb");if f then f:close();return "file" end
-end})
+stub("libs/libkoreader-lfs",require("lfs"))
 stub("logger",{warn=function()end,dbg=function()end})
-local settings={}
-stub("luasettings",{open=function(_,p)
-    assert(p==root.."/readrss/cache.lua")
-    return {readSetting=function(_,k)return settings[k]end,saveSetting=function(self,k,v) settings[k]=v;return self end,flush=function(self)return self end}
-end})
 local cache=require("readrss/data/cache")
 local mem=require("readrss/data/memory")
 local info=require("readrss/data/image_info")
