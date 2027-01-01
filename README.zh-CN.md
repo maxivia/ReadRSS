@@ -1,6 +1,14 @@
 # ReadRSS
 
 
+## v1.0.7-test.3 · 私有实例与连接稳定性（测试版）
+
+[测试版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.3) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.7-test.3/readrss.koplugin-v1.0.7-test.3.zip)
+
+- 自定义实例地址与可选路径密钥分开填写，可以编辑和手动测试连接，保留默认选择及本地可达规则；列表、刷新详情和共享诊断报告隐藏已配置的密钥。
+- 私有 HTTPS 实例每次刷新最多两个并发请求；出现连接重置时降至一个，原有总时间预算内尝试一次 TLS 1.2 重连，不跳过其他源。
+- 44 项单元/数据测试、53 项模拟集成测试通过，待 BOOX 真机网络测试。
+
 ## v1.0.7-test.2 · 缓存优化（测试版）
 
 [测试版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.2) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.7-test.2/readrss.koplugin-v1.0.7-test.2.zip)
@@ -96,6 +104,10 @@
 
 ## 本地常用参数
 - 官方 RSSHub 目录中成功添加订阅后，本地记忆非敏感的路径参数。匹配路由可选「常用参数」填入示例后再手动测试。不同平台及用途分开，凭据和认证参数不记录。
+
+## 自定义私有实例
+- 实例地址和访问密钥分开填写；密钥仅在需要路径前缀鉴权时填写，普通 HTTP/HTTPS 实例留空。点击已有自定义实例可设置为默认、编辑、测试连接或配置本地可达规则。
+- 列表与诊断报告隐藏已配置的路径密钥。历史原订阅地址仍保留，且不会自动改写手动添加的私人订阅。
 
 ## 本地实例自动切换
 - 仅保留「本地实例可达时使用」。明确启用后每次刷新短暂检测一个自定义 RSSHub 实例，成功用该实例，失败用默认实例。

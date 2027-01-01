@@ -71,3 +71,11 @@ assert(Hub.run(original,old,function(f)assert(f.url==old.url);return {}end).base
 assert(Hub.run(original,feed,function(f)assert(f.url==feed.url);return {}end).base=="https://rsshub.app")
 assert(probes==2)
 print("PASS: transient route timeouts do not disable the selected instance; explicit 429 backoff and original URL mode without probing")
+
+local profile_base="https://private.example/"..string.rep("a",40)
+local pctx=Hub.context({getHubSelection=function()return profile_base end,
+    getHubProfiles=function()return {{base=profile_base,reachable=false}} end})
+Hub.resolve({},pctx,function()end)
+assert(Hub.plan(pctx,feed)[1].url==profile_base.."/ithome/iphone?limit=10")
+assert(Hub.match(pctx,feed.url) and not Hub.match(pctx,profile_base.."/ithome/iphone"))
+print("PASS: private default preserves official route and filters, explicit private subscription remains fixed")

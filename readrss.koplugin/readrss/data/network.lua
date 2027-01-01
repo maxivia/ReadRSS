@@ -1,4 +1,4 @@
--- One bounded HTTP/HTTPS client for feeds and images. No TLS downgrade or
+-- One bounded HTTP/HTTPS client for feeds and images. No HTTP downgrade or
 -- retry of rejected requests; explicit cross-protocol redirects.
 local N={FEED_BLOCK=12,FEED_TOTAL=25,FEED_WORKER=32}
 function N.feedOptions()
@@ -7,7 +7,15 @@ end
 -- Only called from a subprocess. Every explicit test and refresh uses
 -- the same DNS preference; never install a resolver in the UI process.
 function N.applyCustomDNS(settings)
-    if settings and settings.custom_dns then pcall(function()require("readrss/lib/dns").install()end) end
+    N._custom_dns=false
+    if settings and settings.custom_dns then
+        N._custom_dns=pcall(function()
+            -- KOReader owns its TCP timeout wrapper; load it before DNS
+            -- interception so uninstall restores the actual original.
+            require("socketutil")
+            require("readrss/lib/dns").install()
+        end)
+    end
 end
 local function scheme(url) return type(url)=="string" and url:match("^(https?)://") end
 local redirects={[301]=true,[302]=true,[303]=true,[307]=true,[308]=true}
@@ -21,6 +29,7 @@ function N.get(url, opts)
     -- KOReader's socket timeouts reset between polls. Bound the whole body
     -- and redirect chain as well; the worker remains the hard deadline.
     local started=os.time()
+    local retried_tls=false
     local budget=opts.total or 12
     for _=1,5 do
         local protocol=scheme(current)
@@ -29,33 +38,52 @@ function N.get(url, opts)
         seen[current]=true
         local http=require(protocol=="https" and "ssl.https" or "socket.http")
         local socketutil=require("socketutil")
-        local chunks,size={},0
-        local remaining=budget-(os.time()-started)
-        if remaining<=0 then return nil,"Request timed out" end
-        socketutil:set_timeout(math.min(opts.block or 5,remaining),remaining)
-        local ok,result,code,headers,status=pcall(http.request,{
-            url=current, method="GET",redirect=false,
-            headers={["user-agent"]="ReadRSS/1.0.7-test.2 (KOReader)",
-                accept=opts.accept or "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.5",
-                ["accept-encoding"]="identity",
-                -- Only the origin, never article paths, query strings or credentials.
-                referer=opts.image_referer and not opts.image_referer:find("[@%s%c]") and opts.image_referer.."/" or nil},
-            sink=function(chunk,err)
-                if err then return nil,err end
-                if os.time()-started>=budget then return nil,"sink timeout" end
-                if chunk then
-                    size=size+#chunk
-                    if size>(opts.limit or 8*1024*1024) then return nil,"Response too large" end
-                    chunks[#chunks+1]=chunk
-                end
-                return 1
-            end,
-        })
-        socketutil:reset_timeout()
-        if not ok then return nil,tostring(result) end
-        if not result then return nil,tostring(code) end
+        local function perform(tls12)
+            local chunks,size={},0
+            local remaining=budget-(os.time()-started)
+            if remaining<=0 then return false,"Request timed out" end
+            socketutil:set_timeout(math.min(opts.block or 5,remaining),remaining)
+            local ok,result,code,headers,status=pcall(http.request,{
+                url=current, method="GET",redirect=false,
+                -- LuaSec's normal negotiation and SNI are retained. Only
+                -- after a transport reset try a TLS 1.2 connection; never
+                -- downgrade to HTTP or suppress certificate validation.
+                protocol=tls12 and "tlsv1_2" or nil,
+                headers={["user-agent"]="ReadRSS/1.0.6 (KOReader)",
+                    accept=opts.accept or "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.5",
+                    ["accept-encoding"]="identity",connection="close"},
+                sink=function(chunk,err)
+                    if err then return nil,err end
+                    if os.time()-started>=budget then return nil,"sink timeout" end
+                    if chunk then
+                        size=size+#chunk
+                        if size>(opts.limit or 8*1024*1024) then return nil,"Response too large" end
+                        chunks[#chunks+1]=chunk
+                    end
+                    return 1
+                end,
+            })
+            socketutil:reset_timeout()
+            if not ok then return false,tostring(result) end
+            if not result then return false,tostring(code) end
+            return true,code,headers,status,table.concat(chunks)
+        end
+        local ok,code,headers,status,body=perform(false)
+        if not ok and protocol=="https" and not retried_tls and
+            N.connectionReset(code) and budget-(os.time()-started)>1 then
+            retried_tls=true
+            -- Custom DNS can choose a different Cloudflare edge than the
+            -- device browser. One bounded system-DNS retry is useful only
+            -- after a reset. Restore the worker's configured DNS afterwards.
+            local dns=package.loaded["readrss/lib/dns"]
+            local reset_dns=N._custom_dns and dns and pcall(dns.uninstall)
+            ok,code,headers,status,body=perform(true)
+            if reset_dns then pcall(dns.install) end
+            if not ok then return nil,"TLS 1.2 重连失败 · "..tostring(code) end
+        end
+        if not ok then return nil,code end
         code=tonumber(code)
-        if code==200 then return table.concat(chunks),nil,headers end
+        if code==200 then return body,nil,headers end
         if redirects[code] then
             if opts.no_redirect then return nil,"检测端点发生重定向" end
             local location=headers and (headers.location or headers.Location)
@@ -77,6 +105,11 @@ function N.get(url, opts)
     end
     return nil,"重定向次数过多"
 end
+function N.connectionReset(err)
+    if type(err)~="string" then return false end
+    local e=err:lower()
+    return e:find("connection reset",1,true)~=nil or e:find("broken pipe",1,true)~=nil or e=="closed"
+end
 -- LuaSec may report wantread/wantwrite when a TLS socket cannot make
 -- progress within its read/write window. This is not an invalid RSS route.
 function N.describeError(err)
@@ -89,6 +122,8 @@ function N.describeError(err)
     elseif low:find("host not found",1,true) or low:find("name resolution",1,true)
         or low:find("getaddrinfo",1,true) then
         return "域名解析失败 · "..detail,"dns"
+    elseif N.connectionReset(detail) then
+        return "连接被重置（HTTP 请求未完成） · "..detail,"reset"
     elseif low:find("certificate",1,true) or low:find("handshake",1,true) then
         return "TLS 连接失败 · "..detail,"tls"
     elseif low:match("^http 429") then return detail,"rate_limit"
@@ -102,7 +137,7 @@ function N.describeError(err)
 end
 function N.retryable(err)
     if type(err)~="string" then return false end
-    if err:match("^HTTP ") then return false end
+    if err:match("^HTTP ") or err:find("TLS 1.2 重连失败",1,true) then return false end
     local e=err:lower()
     -- Short transient socket failures only. Timeouts and server errors are
     -- left to manual retry to avoid doubling large subscription refreshes.

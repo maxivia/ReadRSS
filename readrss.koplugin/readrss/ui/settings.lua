@@ -61,7 +61,7 @@ function M.open(view,on_close)
     network=function()
         local s=Config.getArticleSettings()
         local base=Config.getHubSelection()
-        local rows={Nav.row("RSSHub 实例",base=="original" and "原订阅地址" or base:gsub("^https?://",""),function()
+        local rows={Nav.row("RSSHub 实例",base=="original" and "原订阅地址" or require("readrss/data/instance_settings").display(base,Config.getHubProfiles()):gsub("^https?://",""),function()
             require("readrss/ui/catalog_ui").open(nil,nil,"picker",{on_close=network})
         end),Nav.row("自动全文提取（按需）",status(s.fulltext_enabled),function()toggle("fulltext_enabled",network)end)}
         -- Manual full-text retrieval still uses this address when automatic extraction is off.

@@ -7,6 +7,8 @@ local Nav=require("readrss/ui/nav_menu")
 local TextViewer=require("ui/widget/textviewer")
 local UIManager=require("ui/uimanager")
 local UI={}
+local Instances=require("readrss/data/instance_settings")
+local function redact(s)return Instances.redact(s,Config.getHubProfiles and Config.getHubProfiles() or {})end
 local TITLE="刷新结果"
 local function instances(record)
     local result,seen={},{}
@@ -52,7 +54,7 @@ local function summary(record)
         msg=msg.."\n\n订阅更新详情\n"..table.concat(lines,"\n\n")
     end
     if record.truncated then msg=msg.."\n\n部分详情超出历史保存上限。" end
-    return msg
+    return redact(msg)
 end
 function UI.open(view,on_close)
     local details,history,root,live,unsubscribe
@@ -70,7 +72,7 @@ function UI.open(view,on_close)
         local used=instances(record)
         if #used>0 then
             rows[#rows+1]=Nav.section("本次使用")
-            for _,base in ipairs(used) do rows[#rows+1]=Nav.row(base,nil,action) end
+            for _,base in ipairs(used) do rows[#rows+1]=Nav.row(redact(base),nil,action) end
         end
     end
     unsubscribe=function(record,back)

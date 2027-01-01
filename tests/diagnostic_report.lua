@@ -14,3 +14,10 @@ assert(old:find("wantread",1,true))
 for i=1,500 do record.feed_details[i]={name=string.rep("a",300),ok=false,error=string.rep("b",500),requested="原订阅地址"}end
 assert(#R.format(record,"test")<=R.MAX_BYTES)
 print("PASS: share report preserves diagnostic fields, omits raw subscription and article data, redacts credentials, bounds size")
+
+local pathkey=string.rep("a",40)
+local base="https://rss.example/"..pathkey
+local report=R.format({failed=0,total=1,done=1,hub_instances={base},feed_details={{name="Private",ok=true,requested=base.."/healthz",received=1,readable=1,added=1}}},"test")
+assert(not report:find(pathkey,1,true))
+assert(report:find("https://rss.example/",1,true))
+print("PASS: path credentials masked in shared report")

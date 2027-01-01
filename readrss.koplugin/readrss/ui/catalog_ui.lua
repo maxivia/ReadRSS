@@ -38,7 +38,7 @@ end
 local function profiles() return Config.getHubProfiles and Config.getHubProfiles() or {} end
 local function shortBase(base)
     if base=="original" then return "原订阅地址" end
-    return (base:gsub("^https?://",""))
+    return (Instances.display(base,profiles()):gsub("^https?://",""))
 end
 local function section(text)
     -- Native Menu supports text background and bold; keep sections visually
@@ -169,7 +169,7 @@ function Controller:_scanResults(state)
                         if row.switched and row.alternate_url then lines[#lines+1]="可用路径："..row.alternate_url end
                         for _,a in ipairs(row.attempts or {}) do lines[#lines+1]=a.base.."："..a.detail end
                         lines[#lines+1]="此结果仅反映当前网络，不会修改订阅。"
-                        UIManager:show(TextViewer:new{title=row.feed.name,text=table.concat(lines,"\n\n")})
+                        UIManager:show(TextViewer:new{title=row.feed.name,text=Instances.redact(table.concat(lines,"\n\n"),profiles())})
                     end}
             end
         end
@@ -240,9 +240,12 @@ function Controller:_instanceRows(state)
     if #custom>0 then rows[#rows+1]=section("自定义实例") end
     for _,profile in ipairs(profiles()) do
         local address=profile.base
-        rows[#rows+1]={text=(selected==address and "✓  " or "")..address,bold=selected==address,
-            mandatory=profile.reachable and "本地可达优先" or nil,
-            callback=function() self:_chooseInstance(address) end}
+        rows[#rows+1]={text=(selected==address and "✓  " or "")..Instances.display(address,custom),bold=selected==address,
+            mandatory=profile.reachable and "本地可达优先" or (profile.path_key and profile.path_key~="" and "有密钥" or nil),
+            callback=function()
+                if self.on_choose then self:_chooseInstance(address)
+                else self:_stopInstanceScan();self:_bindingActions(address,profile,false) end
+            end}
     end
     rows[#rows+1]=section("公共实例")
     rows[#rows+1]={text=self.instance_owner and "正在测速…" or "刷新实例测速",
@@ -332,19 +335,22 @@ end
 function Controller:_publicScan(force)
     self:_instance(force,true)
 end
-function Controller:_customForm()
+function Controller:_customForm(profile,back)
+    back=back or function()self:_instance(false)end
+    local address,key="", ""
+    if profile then address,key=Instances.split(profile.base,profile.key_is_path) end
     local dialog
-    dialog=InputDialog:new{title="添加自定义 RSSHub 实例",input_hint="http://192.168.x.x:1200 或 https://example.org/rsshub",
-        buttons={{{text="取消",id="close",callback=function() UIManager:close(dialog);self:_instance(false) end},
+    dialog=MultiInputDialog:new{title=profile and "编辑自定义实例" or "添加自定义 RSSHub 实例",
+        fields={
+            {description="实例地址（HTTP / HTTPS）",text=address,hint="https://example.org/rsshub"},
+            {description="访问密钥（选填）",text=key,hint="没有密钥请留空",text_type="password"},
+        },
+        buttons={{{text="取消",id="close",callback=function() UIManager:close(dialog);back() end},
                   {text="保存",is_enter_default=true,callback=function()
-            local base=Instances.normalise(dialog:getInputText())
-            if not base then toast("请输入有效的 HTTP 或 HTTPS 实例地址");return end
-            for _,p in ipairs(profiles()) do
-                if p.base==base then UIManager:close(dialog);self:_instance(false);toast("实例已经存在");return end
-            end
-            local ok,e=Config.saveHubProfile(base)
-            if not ok then toast(e);return end
-            UIManager:close(dialog);self:_instance(false);toast("已添加，点选地址可设为默认")
+            local fields=dialog:getFields()
+            local ok,e=Config.editHubProfile(fields[1],fields[2],profile and profile.base)
+            if not ok then toast(e or "保存失败");return end
+            UIManager:close(dialog);back();toast(profile and "已修改实例" or "已添加，点选实例设为默认")
         end}}}}
     UIManager:show(dialog);dialog:onShowKeyboard()
 end
@@ -353,31 +359,55 @@ function Controller:_bindingMenu()
     for _,p in ipairs(profiles()) do
         local base=p.base
         local rule=p.reachable and "已启用" or "关闭"
-        rows[#rows+1]={text=base,mandatory=rule,callback=function() self:_bindingActions(base,p) end}
+        rows[#rows+1]={text=Instances.display(base,profiles()),mandatory=rule,callback=function() self:_bindingActions(base,p,true) end}
     end
     if #rows==0 then rows[#rows+1]={text="请先添加自定义实例",dim=true} end
     self:_menu("本地实例可达时使用",rows,function()self:_instance(false)end,"bindings")
 end
-function Controller:_bindingActions(base,profile)
+function Controller:_bindingActions(base,profile,from_binding)
+    local function back()if from_binding then self:_bindingMenu() else self:_instance(false) end end
     local function save(reachable)
         local ok,err=Config.saveHubProfile(base,reachable)
         if not ok then toast(err) end
-        self:_bindingMenu()
+        back()
     end
-    local rows={{text=base,bold=true}}
+    local rows={{text=Instances.display(base,profiles()),bold=true}}
+    if not from_binding then
+        rows[#rows+1]={text="设为默认实例",mandatory=selection()==base and "当前" or nil,callback=function()self:_chooseInstance(base)end}
+    end
+    rows[#rows+1]={text="编辑实例",callback=function()self:_customForm(profile,back)end}
+    rows[#rows+1]={text="测试连接",callback=function()
+        if not NetworkMgr:isConnected() then toast("当前网络未连接");back();return end
+        local owner={};self.test_owner=owner
+        local dlg
+        dlg=ButtonDialog:new{title="正在测试实例…",dismissable=false,buttons={{{text="取消",callback=function()
+            if self.test_owner==owner then self.test_owner=nil;Worker:cancel(owner);UIManager:close(dlg);back() end
+        end}}}}
+        UIManager:show(dlg)
+        Worker:submit(owner,1,Network.FEED_WORKER,function()
+            Network.applyCustomDNS(Config.getArticleSettings())
+            local body,err=Network.get(base.."/healthz",{block=12,total=25,limit=2048,accept="text/plain",no_redirect=true})
+            if type(body)=="string" and body:match("^%s*(.-)%s*$"):lower()=="ok" then return true end
+            return nil,err or "RSSHub /healthz 响应不符"
+        end,function(ok,err)
+            if self.closed or self.test_owner~=owner then return end
+            self.test_owner=nil;UIManager:close(dlg);back()
+            toast(ok and "连接成功" or ("连接失败："..Instances.redact(Network.describeError(err),profiles())))
+        end)
+    end}
     if profile.reachable then
         rows[#rows+1]={text="关闭自动切换",callback=function()save(false)end}
     else
         rows[#rows+1]={text="启用自动切换",callback=function()
             local confirm
-            confirm=ButtonDialog:new{title="刷新时仅快速检查此实例。可达就用本地，不可达就用默认实例。建议在信任的网络中启用，并将默认实例设为公共实例。",buttons={{{text="取消",callback=function()UIManager:close(confirm);self:_bindingActions(base,profile)end},{text="启用",callback=function()UIManager:close(confirm);save(true)end}}}}
+            confirm=ButtonDialog:new{title="刷新时仅检查此实例。可达就使用，不可达就用默认实例。",buttons={{{text="取消",callback=function()UIManager:close(confirm);self:_bindingActions(base,profile,from_binding)end},{text="启用",callback=function()UIManager:close(confirm);save(true)end}}}}
             UIManager:show(confirm)
         end}
     end
     rows[#rows+1]={text="删除自定义实例",callback=function()
-        Config.removeHubProfile(base);self:_bindingMenu()
+        Config.removeHubProfile(base);back()
     end}
-    self:_menu("本地实例",rows,function()self:_bindingMenu()end,"binding_actions")
+    self:_menu("自定义实例",rows,back,"binding_actions")
 end
 function Controller:_diagnostics()
     local rows={
@@ -566,10 +596,10 @@ function Controller:_test(name,url,back,on_added)
         if self.closed or self.test_owner~=owner then return end
         self.test_owner=nil
         UIManager:close(dialog)
-        if count==nil then toast("测试失败："..tostring(err));back();return end
+        if count==nil then toast("测试失败："..Instances.redact(tostring(err),profiles()));back();return end
         local confirm
         local detail=count>0 and ("测试成功 · "..count.." 篇文章") or "订阅有效，暂时没有可读文章"
-        if result.base then detail=detail.."\n使用 "..result.base end
+        if result.base then detail=detail.."\n使用 "..Instances.display(result.base,profiles()) end
         confirm=ButtonDialog:new{dismissable=false,title=detail,
             buttons={{{text="取消",callback=function()UIManager:close(confirm);back()end},
                       {text="添加订阅",callback=function()

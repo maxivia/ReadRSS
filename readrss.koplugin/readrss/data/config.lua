@@ -237,11 +237,20 @@ function Config.getHubProfiles()
                 -- Never broaden a name-only binding into an automatic probe.
                 local reachable=row.reachable==true and not row.ssid and not enabled
                 if reachable then enabled=true end
-                result[#result+1]={base=base,reachable=reachable==true}
+                local address,key=Instances.split(base,row.key_is_path)
+                result[#result+1]={base=base,address=address,path_key=key,
+                    key_is_path=key~="",reachable=reachable==true}
             end
         end
     end
     return result
+end
+local function persistProfiles(profiles)
+    local saved={}
+    for _,p in ipairs(profiles) do
+        saved[#saved+1]={base=p.base,reachable=p.reachable==true,key_is_path=p.key_is_path==true}
+    end
+    return settings():saveSetting("hub_profiles",saved)
 end
 function Config.saveHubProfile(base,reachable)
     base=Instances.normalise(base)
@@ -254,17 +263,42 @@ function Config.saveHubProfile(base,reachable)
     end
     if not found then
         if #profiles>=16 then return nil,"最多保存 16 个自定义实例" end
-        found={base=base};profiles[#profiles+1]=found
+        local _,key=Instances.split(base)
+        found={base=base,key_is_path=key~=""};profiles[#profiles+1]=found
     end
     found.reachable=reachable==true
-    settings():saveSetting("hub_profiles",profiles):flush()
+    persistProfiles(profiles):flush()
     return true
+end
+-- Update the profile and default selection in one settings flush. Never
+-- rewrite manually saved private feed URLs or remove old cached articles.
+function Config.editHubProfile(address,key,old)
+    local base,err,key_added=Instances.compose(address,key)
+    if not base then return nil,err end
+    local profiles=Config.getHubProfiles()
+    local found
+    for _,p in ipairs(profiles) do
+        if p.base==old then found=p
+        elseif p.base==base then return nil,"实例已经存在" end
+    end
+    if old and not found then return nil,"实例已不存在" end
+    if not found then
+        if #profiles>=16 then return nil,"最多保存 16 个自定义实例" end
+        found={reachable=false};profiles[#profiles+1]=found
+    end
+    local _,path_key=Instances.split(base,key_added and true or nil)
+    found.base=base;found.key_is_path=path_key~=""
+    local st=persistProfiles(profiles)
+    if old and st:readSetting("hub_selection")==old then st:saveSetting("hub_selection",base) end
+    st:flush()
+    return true,base
 end
 function Config.removeHubProfile(base)
     local out={}
     for _,p in ipairs(Config.getHubProfiles()) do if p.base~=base then out[#out+1]=p end end
-    settings():saveSetting("hub_profiles",out):flush()
-    if settings():readSetting("hub_selection")==base then Config.saveHubSelection("https://rsshub.app") end
+    local st=persistProfiles(out)
+    if st:readSetting("hub_selection")==base then st:saveSetting("hub_selection","https://rsshub.app") end
+    st:flush()
 end
 function Config.getHubSelection()
     local saved=settings():readSetting("hub_selection")

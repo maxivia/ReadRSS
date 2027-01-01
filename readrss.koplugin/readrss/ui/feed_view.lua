@@ -572,6 +572,12 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                         state.switched[#state.switched+1]=feed.name.." → "..result.base
                     end
                     articles,err=result.value,result.err
+                    if not articles and state.network_limit and Network.connectionReset(err) then
+                        -- Private tunnels can reset concurrent TLS requests.
+                        -- Reduce only this refresh's concurrency, never skip
+                        -- other sources or permanently penalize the host.
+                        state.network_limit=1
+                    end
                     if not articles and attempt==1 and not result.deferred and Network.retryable(err) then
                         submit()
                         return
@@ -669,6 +675,10 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                 if self._closed or self._refresh~=state then return end
                 state.wait_hub_at=nil
                 state.hub_ready=true
+                local active=state.hub.active
+                if active and active~="original" and not state.hub.known[active] and active:match("^https://") then
+                    state.network_limit=2
+                end
                 state.hub_instance=state.hub.active=="original" and "原订阅地址" or state.hub.active
                 state.hub_selection_reason=state.hub.selection_reason
                 state.hub_local_probe=state.hub.local_probe
@@ -989,7 +999,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.7-test.2\n"
+        text = "ReadRSS v1.0.7-test.3\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"

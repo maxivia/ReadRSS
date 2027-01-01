@@ -48,3 +48,36 @@ assert(C.getHubParamHistory()[1].key=="bilibili/uid" and C.getHubParamHistory()[
 C.saveHubParamHistory({})
 assert(#C.getHubParamHistory()==0)
 print("PASS: local parameter history persists and clears with existing settings")
+
+-- Explicit split address / path key. Existing 40-hex path migrates automatically.
+local I=require("readrss/data/instance_settings")
+local key=string.rep("a",40)
+local root="https://private.example/rsshub"
+local full=root.."/"..key
+assert(I.compose(root,key)==full)
+assert(I.compose(root,"")==root)
+assert(not I.compose(root,"abc/def"))
+assert(I.compose(root," /"..key.."/ ")==full)
+local addr,k=I.split(full)
+assert(addr==root and k==key)
+assert(I.split(root)==root)
+data.hub_profiles={{base=full,reachable=true}}
+data.hub_selection=full
+local p=C.getHubProfiles()[1]
+assert(p.base==full and p.address==root and p.path_key==key and p.reachable)
+assert(I.display(full,{p})==root)
+assert(not I.redact(full.."/healthz",{p}):find(key,1,true))
+local newroot="https://new.example/rss"
+local newkey="ABC_123-456"
+assert(C.editHubProfile(newroot,newkey,full))
+local updated=C.getHubProfiles()[1]
+assert(updated.base==newroot.."/"..newkey and updated.address==newroot and updated.path_key==newkey and updated.reachable)
+assert(C.getHubSelection()==updated.base)
+assert(not I.redact("instance "..updated.base.."/healthz",{updated}):find(newkey,1,true))
+assert(C.saveHubProfile(updated.base,false) and C.getHubProfiles()[1].path_key==newkey)
+assert(C.editHubProfile(newroot,"",updated.base))
+assert(C.getHubSelection()==newroot and C.getHubProfiles()[1].path_key=="")
+assert(C.editHubProfile(root,"",nil))
+assert(not C.editHubProfile(root,"",newroot))
+assert(C.getHubSelection()==newroot and #C.getHubProfiles()==2)
+print("PASS: optional path key, legacy migration, edit selection and reachability, duplicate guard, redaction")

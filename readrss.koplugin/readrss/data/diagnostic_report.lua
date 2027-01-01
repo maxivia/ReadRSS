@@ -16,6 +16,13 @@ local function errorText(value)
 end
 local function safeAddress(value)
     local s=clean(value)
+    local profiles={}
+    local ok,config=pcall(require,"readrss/data/config")
+    if ok and config.getHubProfiles then
+        local good,p=pcall(config.getHubProfiles)
+        if good then profiles=p end
+    end
+    s=require("readrss/data/instance_settings").redact(s,profiles)
     -- Preserve diagnostic parameters without sharing arbitrary query values.
     s=s:gsub("(https?://)[^/%s@]+@","%1<凭据已省略>@")
     s=s:gsub("([?&])([%w_%-]+)=([^&%s]+)",function(sep,key,val)

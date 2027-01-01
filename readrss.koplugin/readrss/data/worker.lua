@@ -86,7 +86,16 @@ function Worker:_poll()
         for _,job in ipairs(self.running) do if job.priority>=2 then heavy=true;break end end
         local index
         for i,job in ipairs(self.pending) do
-            if (not heavy or job.priority<2) and (not index or job.priority>self.pending[index].priority) then index=i end
+            local allowed=true
+            local limit=type(job.owner)=="table" and tonumber(job.owner.network_limit)
+            if job.priority==1 and limit and limit>=1 then
+                local count=0
+                for _,running in ipairs(self.running) do
+                    if running.owner==job.owner and running.priority==1 then count=count+1 end
+                end
+                allowed=count<limit
+            end
+            if allowed and (not heavy or job.priority<2) and (not index or job.priority>self.pending[index].priority) then index=i end
         end
         if not index then break end
         self:_start(table.remove(self.pending,index))
