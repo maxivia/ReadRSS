@@ -45,6 +45,10 @@ function Worker:_start(job)
     clean(job)
     job.concurrent=#self.running+1
     job.cap=tonumber(type(job.owner)=="table" and job.owner.network_limit) or self.max
+    -- Android Binder must run in the parent, never in a forked worker.
+    if job.priority == 1 and type(job.owner) == "table" and job.owner.h3_base then
+        pcall(function() require("readrss/data/h3_bridge").prepare(job.owner.h3_base) end)
+    end
     local ok, pid = pcall(ffiutil.runInSubProcess, function()
         if job.trace then
             Trace.begin(job.path..".net")

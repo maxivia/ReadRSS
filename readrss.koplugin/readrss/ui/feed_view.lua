@@ -546,7 +546,9 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                 Network.applyCustomDNS(settings)
                 if is_hub then
                     return Hub.run(state.hub,feed,function(candidate)
-                        return Parser.fetchFeed(candidate,settings.items_per_feed)
+                        local options
+                        if state.h3_base then options=Network.feedOptions();options.h3=true end
+                        return Parser.fetchFeed(candidate,settings.items_per_feed,options)
                     end)
                 end
                 return Parser.fetchFeed(feed,settings.items_per_feed)
@@ -680,6 +682,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                 local active=state.hub.active
                 if active and active~="original" and not state.hub.known[active] and active:match("^https://") then
                     state.network_limit=2
+                    state.h3_base=active
                 end
                 state.hub_instance=state.hub.active=="original" and "原订阅地址" or state.hub.active
                 state.hub_selection_reason=state.hub.selection_reason
@@ -1001,7 +1004,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.7-test.6\n"
+        text = "ReadRSS v1.0.7-test.7\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"

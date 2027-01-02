@@ -80,7 +80,19 @@ function N.get(url, opts)
             if not result then return false,tostring(code) end
             return true,code,headers,status,table.concat(chunks)
         end
-        local ok,code,headers,status,body=perform(false)
+        local ok,code,headers,status,body
+        -- An installed, authenticated Android companion is optional. Keep
+        -- enough budget for the original HTTPS client when QUIC is unavailable.
+        if opts.h3 and protocol=="https" then
+            local left=budget-(os.time()-started)
+            if left>5 then
+                local got,h3code,h3body,h3headers=pcall(function()
+                    return require("readrss/data/h3_bridge").get(current,{total=math.min(18,left-4),limit=opts.limit})
+                end)
+                if got and h3code then ok,code,body,headers=true,h3code,h3body,h3headers end
+            end
+        end
+        if not ok then ok,code,headers,status,body=perform(false) end
         if not ok and protocol=="https" and not retried_tls and
             N.connectionReset(code) and budget-(os.time()-started)>1 then
             retried_tls=true
@@ -108,6 +120,7 @@ function N.get(url, opts)
             end
             if not scheme(location) then return nil,"不支持的重定向地址" end
             if protocol=="https" and scheme(location)=="http" then return nil,"拒绝不安全的 HTTPS 降级" end
+            if opts.h3 and N.host(current)~=N.host(location) then return nil,"拒绝私有实例跨域重定向" end
             current=location
         else
             local reason=code==429 and "请求过多，请稍后再试" or code==403 and "服务器拒绝访问"

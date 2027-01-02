@@ -1,5 +1,14 @@
 # ReadRSS
 
+## New in v1.0.7-test.7 (pre-release)
+
+- Optional **ReadRSS HTTP/3** companion for Android arm64 (Android 10+): the KOReader plugin stays lightweight. Download and install the companion APK once, in addition to updating the plugin ZIP. If BOOX automatically freezes new apps, unfreeze this helper in App Management.
+- For a selected custom HTTPS RSSHub, ReadRSS automatically uses the authenticated local companion, with traditional HTTPS as a bounded fallback. Local HTTP instances keep their existing priority. No VPN, global proxy, background notification, or recurring manual action is required. HTTP/3 itself depends on network/server support.
+- The companion binds only to loopback, authenticates requests with an ephemeral token obtained through Android Binder, restricts each session to the selected hostname, validates HTTPS certificates against system CA roots, and does not upload diagnostics. Maximum two concurrent fetches and 8 MiB per response.
+- Verified on BOOX Leaf5 (Android 13) with Clash off: final candidate remote refresh 19/19 in 28 seconds, every response via HTTP/3; automatic local refresh 19/19 in 18 seconds.
+
+[Download test.7 and optional Android arm64 companion](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.7)
+
 ## New in v1.0.7-test.6 (pre-release)
 
 - Revert the experimental Turbo compatibility fallback from test.5: physical BOOX testing showed a hostname-verification incompatibility and long delays. Restore the test.4 network path and keep its diagnostic report. No security verification is disabled. The original network handshake issue remains under investigation.

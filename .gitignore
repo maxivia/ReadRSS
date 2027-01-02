@@ -7,3 +7,8 @@
 *.zip
 .DS_Store
 /readrss/
+
+/android-h3/out/
+*.jks
+*.keystore
+*.dpapi
