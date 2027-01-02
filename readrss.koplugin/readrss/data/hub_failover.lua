@@ -48,12 +48,14 @@ function Hub.resolve(owner,ctx,callback)
     if not probe then callback();return end
     require("readrss/data/worker"):submit(owner,1,6,function()
         Network.applyCustomDNS(ctx.settings)
-        local raw,err=Network.get(probe.."/healthz",{block=2,total=4,limit=2048,accept="text/plain",no_redirect=true})
+        local url,auth_err=Instances.requestURL(probe,"/healthz",ctx.profiles)
+        if not url then return false,auth_err end
+        local raw,err=Network.get(url,{block=2,total=4,limit=2048,accept="text/plain",no_redirect=true})
         if type(raw)=="string" and raw:match("^%s*(.-)%s*$"):lower()=="ok" then return true end
         return false,err or "RSSHub /healthz 响应不符"
     end,function(ok,err)
         if ok then ctx.active=probe;ctx.selection_reason="local_reachable"
-        else ctx.selection_reason="local_unreachable";ctx.local_probe_error=Network.describeError(err) end
+        else ctx.selection_reason="local_unreachable";ctx.local_probe_error=Instances.redact(Network.describeError(err),ctx.profiles) end
         callback()
     end)
 end
@@ -93,6 +95,8 @@ function Hub.actualOrigin(ctx,url)
     local best=Hub.origin(ctx,url)
     if best then return best end
     if type(url)~="string" then return nil end
+    local p,_,old=Instances.privateRoute(url,ctx.profiles)
+    if p then return old end
     for _,p in ipairs(ctx.profiles or {}) do
         if url:sub(1,#p.base+1)==p.base.."/" and (not best or #p.base>#best) then best=p.base end
     end
@@ -107,27 +111,62 @@ function Hub.diagnosticURL(ctx,url)
 end
 function Hub.match(ctx,url)
     local best=Hub.origin(ctx,url)
-    if not best then return nil end
-    local route=url:sub(#best+1)
-    if not safeRoute(route) then return nil end
-    return best,route
+    if best then
+        local route=url:sub(#best+1)
+        if safeRoute(route) then return best,route end
+        return nil
+    end
+    -- Only explicitly configured native private instances can sign direct
+    -- feed URLs. No public failover or other destination can receive them.
+    local p,route,old=Instances.privateRoute(url,ctx.profiles)
+    if not p or not safeRoute(route) then return nil end
+    return old,route,p
+end
+-- Used for fixed, non-portable private routes (e.g. route-specific auth
+-- or custom query parameters). Never change an explicit auth query, or
+-- forward it to another origin. Other RSS URLs are unchanged.
+function Hub.directFeed(ctx,feed)
+    local p,route,old=Instances.privateRoute(feed.url,ctx.profiles)
+    if not p then return feed end
+    if Instances.hasURLCredentials(route) then return {name=feed.name,url=feed.url,authenticated=true} end
+    if old~=p.base and (route:find("..",1,true) or route:lower():find("%%2e")) then return feed end
+    local url,err=Instances.requestURL(p.base,route,ctx.profiles)
+    if not url then return nil,err end
+    return {name=feed.name,url=url,authenticated=true}
+end
+local function candidate(ctx,base,route)
+    local url,err=Instances.requestURL(base,route,ctx.profiles)
+    if not url then return nil,err end
+    local p=Instances.profileFor(base,ctx.profiles)
+    local mode=Instances.authMode(p)
+    return {base=base,url=url,authenticated=mode=="key" or mode=="code"}
 end
 function Hub.plan(ctx,feed,alternate_only)
-    local origin,route=Hub.match(ctx,feed.url)
+    local origin,route,private=Hub.match(ctx,feed.url)
     if not origin then return nil end
+    if private then
+        if alternate_only or ctx.limited[private.base] then return {},origin end
+        local c,err=candidate(ctx,private.base,route)
+        return c and {c} or {},origin,err
+    end
     if ctx.fixed and not alternate_only then
         local base=ctx.active or ctx.selected or "https://rsshub.app"
-        if base=="original" then base=origin end
+        if base=="original" then
+            if ctx.limited[origin] then return {},origin end
+            return {{base=origin,url=feed.url}},origin
+        end
         -- A slow route is not evidence that every route on the host is broken.
         -- Only explicit rate limiting suppresses subsequent requests.
         if ctx.limited[base] then return {},origin end
-        return {{base=base,url=base..route}},origin
+        local c,err=candidate(ctx,base,route)
+        return c and {c} or {},origin,err
     end
     local plan,seen={},{}
     local function add(base)
         if base and (not alternate_only or base~=origin) and #plan<3 and ctx.listed[base] and not seen[base] and not ctx.limited[base]
             and (ctx.transport_failures[base] or 0)<2 then
             seen[base]=true
+            -- The public alternative scan never sends private credentials.
             plan[#plan+1]={base=base,url=base..route}
         end
     end
@@ -141,19 +180,20 @@ function Hub.plan(ctx,feed,alternate_only)
     return plan,origin
 end
 function Hub.run(ctx,feed,request,alternate_only)
-    local plan,origin=Hub.plan(ctx,feed,alternate_only)
+    local plan,origin,plan_err=Hub.plan(ctx,feed,alternate_only)
     if not plan then return nil end
     local outcome={attempts={},origin=origin}
-    if #plan==0 then outcome.deferred=true;outcome.err=alternate_only and "当前网络未发现其他可用公共实例，暂不能切换" or (ctx.fixed and "RSSHub 实例返回 HTTP 429，本轮暂未检测（请稍后重试）" or "当前网络没有可用的公共 RSSHub 实例，本轮暂未检测");return outcome end
+    if #plan==0 then outcome.deferred=true;outcome.err=plan_err or (alternate_only and "当前网络未发现其他可用公共实例，暂不能切换" or (ctx.fixed and "RSSHub 实例返回 HTTP 429，本轮暂未检测（请稍后重试）" or "当前网络没有可用的公共 RSSHub 实例，本轮暂未检测"));return outcome end
     for _,candidate in ipairs(plan) do
-        local value,err=request({name=feed.name,url=candidate.url})
+        local value,err=request({name=feed.name,url=candidate.url,authenticated=candidate.authenticated})
         if value~=nil then
             outcome.value=value;outcome.base=candidate.base;outcome.url=candidate.url
             return outcome
         end
         local detail,kind=Network.describeError(err)
+        detail=Instances.redact(detail,ctx.profiles)
         outcome.attempts[#outcome.attempts+1]={base=candidate.base,detail=detail,kind=kind,url=candidate.url}
-        outcome.err=err
+        outcome.err=type(err)=="string" and Instances.redact(err,ctx.profiles) or err
     end
     return outcome
 end
@@ -172,7 +212,8 @@ function Hub.apply(ctx,outcome)
     end
 end
 function Hub.typeLabel(ctx,url,custom)
-    if Hub.match(ctx,url) then return "公共 RSSHub" end
+    local matched,_,private=Hub.match(ctx,url)
+    if matched then return private and "私有 RSSHub · 原址" or "公共 RSSHub" end
     if Hub.origin(ctx,url) then return "RSSHub · 原址" end
     for _,p in ipairs(ctx.profiles or {}) do
         if type(url)=="string" and url:sub(1,#p.base+1)==p.base.."/" then return "私有 RSSHub · 原址" end

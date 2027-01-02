@@ -212,10 +212,20 @@ local function _fetchFullText(article_url, base_url)
 end
 
 -- These functions do network work only in the background worker.
+local function authenticatedOptions(feed,url,options)
+    local opts=options or Network.feedOptions()
+    if not feed.authenticated then return opts end
+    -- Do not follow a redirect with a secret-bearing request, even to the
+    -- same host: a route-specific code cannot safely sign another path.
+    local out={}
+    for k,v in pairs(opts) do out[k]=v end
+    out.no_redirect=true
+    return out
+end
 function Parser.fetchFeed(feed, limit, options)
     local url=feed.url:match("^https?://") and feed.url or ("https://"..feed.url)
     local raw, err, headers
-    raw,err,headers=Network.get(url,options or Network.feedOptions())
+    raw,err,headers=Network.get(url,authenticatedOptions(feed,url,options))
     if not raw then return nil,err end
     local result, parse_err=Parser.parse(raw)
     if not result then return nil,parse_err end
@@ -239,7 +249,7 @@ end
 -- article normalization, images, full-text retrieval, or cache mutation.
 function Parser.probeFeed(feed, options)
     local url=feed.url:match("^https?://") and feed.url or ("https://"..feed.url)
-    local raw,err=Network.get(url,options or Network.feedOptions())
+    local raw,err=Network.get(url,authenticatedOptions(feed,url,options))
     if not raw then return nil,err end
     return Parser.parse(raw,true)
 end

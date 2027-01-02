@@ -551,7 +551,9 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                         return Parser.fetchFeed(candidate,settings.items_per_feed,options)
                     end)
                 end
-                return Parser.fetchFeed(feed,settings.items_per_feed)
+                local candidate,auth_err=Hub.directFeed(state.hub,feed)
+                if not candidate then return nil,auth_err end
+                return Parser.fetchFeed(candidate,settings.items_per_feed)
             end,function(articles,err,trace)
                 if trace and #traces<2 then traces[#traces+1]=trace end
                 if self._closed or self._refresh~=state then return end
@@ -617,18 +619,18 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                 end
                 if not articles then
                     state.failed=state.failed+1
-                    local detail=Network.describeError(err)
+                    local detail=require("readrss/data/instance_settings").redact(Network.describeError(err),state.hub.profiles)
                     state.errors[#state.errors+1]=feed.name..": "..detail
                     state.failed_feeds[#state.failed_feeds+1]=feed
                 end
                 if #state.feed_details<500 then
-                    local detail={name=feed.name,ok=articles~=nil,requested=effective or Hub.diagnosticURL(state.hub,feed.url),network_trace=table.concat(traces,"\n-- worker retry --\n")}
+                    local detail={name=feed.name,ok=articles~=nil,requested=require("readrss/data/instance_settings").redact(effective or Hub.diagnosticURL(state.hub,feed.url),state.hub.profiles),network_trace=table.concat(traces,"\n-- worker retry --\n")}
                     if articles then
                         detail.received=stats and stats.received or #articles
                         detail.readable=stats and stats.readable or #articles
                         detail.added=added
                         detail.cache_status=stats and stats.cache_status
-                    else detail.error=Network.describeError(err) end
+                    else detail.error=require("readrss/data/instance_settings").redact(Network.describeError(err),state.hub.profiles) end
                     state.feed_details[#state.feed_details+1]=detail
                 end
                 state.done=state.done+1

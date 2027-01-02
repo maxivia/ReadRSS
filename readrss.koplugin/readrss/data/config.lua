@@ -95,8 +95,8 @@ end
 -- exact original URLs; only known portable public RSSHub routes count as
 -- equivalent for new additions, not arbitrary/private URLs.
 function Config.feedKey(url,ctx)
-    local _,route=require("readrss/data/hub_failover").match(ctx,url)
-    return route and ("rsshub:"..route) or ("url:"..url)
+    local _,route,private=require("readrss/data/hub_failover").match(ctx,url)
+    return route and not private and ("rsshub:"..route) or ("url:"..url)
 end
 function Config.hasFeed(url)
     local ctx=require("readrss/data/hub_failover").context(Config)
@@ -237,9 +237,16 @@ function Config.getHubProfiles()
                 -- Never broaden a name-only binding into an automatic probe.
                 local reachable=row.reachable==true and not row.ssid and not enabled
                 if reachable then enabled=true end
-                local address,key=Instances.split(base,row.key_is_path)
+                local native=(row.auth_mode=="key" or row.auth_mode=="code")
+                local address,key=Instances.split(base,native and false or row.key_is_path)
+                if native then address,key=base,"" end
+                local aliases={}
+                for _,old in ipairs(type(row.legacy_bases)=="table" and row.legacy_bases or {}) do
+                    if #aliases<8 and Instances.normalise(old)==old and old:sub(1,#base+1)==base.."/" then aliases[#aliases+1]=old end
+                end
                 result[#result+1]={base=base,address=address,path_key=key,
-                    key_is_path=key~="",reachable=reachable==true}
+                    key_is_path=key~="",auth_mode=native and row.auth_mode or (key~="" and "path" or "none"),
+                    auth_key=native and Instances.validNativeKey(row.auth_key) and row.auth_key or nil,legacy_bases=aliases,reachable=reachable==true}
             end
         end
     end
@@ -248,7 +255,8 @@ end
 local function persistProfiles(profiles)
     local saved={}
     for _,p in ipairs(profiles) do
-        saved[#saved+1]={base=p.base,reachable=p.reachable==true,key_is_path=p.key_is_path==true}
+        saved[#saved+1]={base=p.base,reachable=p.reachable==true,key_is_path=p.key_is_path==true,
+            auth_mode=p.auth_mode,auth_key=p.auth_key,legacy_bases=p.legacy_bases}
     end
     return settings():saveSetting("hub_profiles",saved)
 end
@@ -272,9 +280,10 @@ function Config.saveHubProfile(base,reachable)
 end
 -- Update the profile and default selection in one settings flush. Never
 -- rewrite manually saved private feed URLs or remove old cached articles.
-function Config.editHubProfile(address,key,old)
-    local base,err,key_added=Instances.compose(address,key)
-    if not base then return nil,err end
+function Config.editHubProfile(address,key,old,mode)
+    local profile,err=Instances.makeProfile(address,key,mode)
+    if not profile then return nil,err end
+    local base=profile.base
     local profiles=Config.getHubProfiles()
     local found
     for _,p in ipairs(profiles) do
@@ -286,8 +295,16 @@ function Config.editHubProfile(address,key,old)
         if #profiles>=16 then return nil,"最多保存 16 个自定义实例" end
         found={reachable=false};profiles[#profiles+1]=found
     end
-    local _,path_key=Instances.split(base,key_added and true or nil)
-    found.base=base;found.key_is_path=path_key~=""
+    -- Keep legacy source identities on a same-address authentication migration.
+    -- Do not move any direct private feed to a different server automatically.
+    local aliases={}
+    local previous_address=found.address or (old and Instances.split(old,found.key_is_path))
+    if (profile.auth_mode=="key" or profile.auth_mode=="code") and previous_address==base then
+        for _,v in ipairs(found.legacy_bases or {}) do if v~=base and #aliases<7 then aliases[#aliases+1]=v end end
+        if old and old~=base then aliases[#aliases+1]=old end
+    end
+    found.base=base;found.key_is_path=profile.key_is_path;found.auth_mode=profile.auth_mode
+    found.auth_key=profile.auth_key;found.legacy_bases=aliases
     local st=persistProfiles(profiles)
     if old and st:readSetting("hub_selection")==old then st:saveSetting("hub_selection",base) end
     st:flush()

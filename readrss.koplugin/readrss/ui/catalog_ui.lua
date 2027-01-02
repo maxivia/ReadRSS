@@ -241,7 +241,7 @@ function Controller:_instanceRows(state)
     for _,profile in ipairs(profiles()) do
         local address=profile.base
         rows[#rows+1]={text=(selected==address and "✓  " or "")..Instances.display(address,custom),bold=selected==address,
-            mandatory=profile.reachable and "本地可达优先" or (profile.path_key and profile.path_key~="" and "有密钥" or nil),
+            mandatory=profile.reachable and "本地可达优先" or (Instances.authMode(profile)~="none" and Instances.authLabel(Instances.authMode(profile)) or nil),
             callback=function()
                 if self.on_choose then self:_chooseInstance(address)
                 else self:_stopInstanceScan();self:_bindingActions(address,profile,false) end
@@ -335,20 +335,39 @@ end
 function Controller:_publicScan(force)
     self:_instance(force,true)
 end
-function Controller:_customForm(profile,back)
+function Controller:_customForm(profile,back,mode)
     back=back or function()self:_instance(false)end
+    local oldmode=Instances.authMode(profile)
+    if not mode then
+        local picker
+        local rows={}
+        for _,choice in ipairs({"code","key","path","none"}) do
+            local selected_mode=choice
+            rows[#rows+1]={{text=Instances.authLabel(choice)..(profile and oldmode==choice and " · 当前" or ""),callback=function()
+                UIManager:close(picker);self:_customForm(profile,back,selected_mode)
+            end}}
+        end
+        rows[#rows+1]={{text="取消",id="close",callback=function()UIManager:close(picker);back()end}}
+        picker=ButtonDialog:new{title="选择 RSSHub 密钥验证方式",buttons=rows,dismissable=false}
+        UIManager:show(picker);return
+    end
     local address,key="", ""
-    if profile then address,key=Instances.split(profile.base,profile.key_is_path) end
+    if profile then
+        address=profile.address or Instances.split(profile.base,profile.key_is_path)
+        if oldmode==mode then key=profile.auth_key or profile.path_key or "" end
+    end
     local dialog
+    local fields={{description="实例地址（HTTP / HTTPS）",text=address,hint="https://example.org/rsshub"}}
+    if mode~="none" then
+        fields[2]={description="访问密钥 · "..Instances.authLabel(mode),text=key,hint="填写此实例的密钥",text_type="password"}
+    end
     dialog=MultiInputDialog:new{title=profile and "编辑自定义实例" or "添加自定义 RSSHub 实例",
-        fields={
-            {description="实例地址（HTTP / HTTPS）",text=address,hint="https://example.org/rsshub"},
-            {description="访问密钥（选填）",text=key,hint="没有密钥请留空",text_type="password"},
-        },
-        buttons={{{text="取消",id="close",callback=function() UIManager:close(dialog);back() end},
+        fields=fields,
+        buttons={{{text="返回",id="close",callback=function() UIManager:close(dialog);self:_customForm(profile,back) end},
                   {text="保存",is_enter_default=true,callback=function()
-            local fields=dialog:getFields()
-            local ok,e=Config.editHubProfile(fields[1],fields[2],profile and profile.base)
+            local values=dialog:getFields()
+            if mode~="none" and (values[2] or "")=="" then toast("请输入访问密钥");return end
+            local ok,e=Config.editHubProfile(values[1],values[2],profile and profile.base,mode)
             if not ok then toast(e or "保存失败");return end
             UIManager:close(dialog);back();toast(profile and "已修改实例" or "已添加，点选实例设为默认")
         end}}}}
@@ -371,7 +390,7 @@ function Controller:_bindingActions(base,profile,from_binding)
         if not ok then toast(err) end
         back()
     end
-    local rows={{text=Instances.display(base,profiles()),bold=true}}
+    local rows={{text=Instances.display(base,profiles()),bold=true,mandatory=Instances.authLabel(Instances.authMode(profile))}}
     if not from_binding then
         rows[#rows+1]={text="设为默认实例",mandatory=selection()==base and "当前" or nil,callback=function()self:_chooseInstance(base)end}
     end
@@ -386,7 +405,9 @@ function Controller:_bindingActions(base,profile,from_binding)
         UIManager:show(dlg)
         Worker:submit(owner,1,Network.FEED_WORKER,function()
             Network.applyCustomDNS(Config.getArticleSettings())
-            local body,err=Network.get(base.."/healthz",{block=12,total=25,limit=2048,accept="text/plain",no_redirect=true})
+            local url,auth_err=Instances.requestURL(base,"/healthz",{profile})
+            if not url then return nil,auth_err end
+            local body,err=Network.get(url,{block=12,total=25,limit=2048,accept="text/plain",no_redirect=true})
             if type(body)=="string" and body:match("^%s*(.-)%s*$"):lower()=="ok" then return true end
             return nil,err or "RSSHub /healthz 响应不符"
         end,function(ok,err)
@@ -588,7 +609,9 @@ function Controller:_test(name,url,back,on_added)
             if not result.value then return nil,result.err end
             return {count=result.value.count,base=result.base}
         end
-        local a,err=Parser.probeFeed(feed)
+        local candidate, auth_err=Hub.directFeed(ctx,feed)
+        if not candidate then return nil,auth_err end
+        local a,err=Parser.probeFeed(candidate)
         if not a then return nil,err end
         return {count=a.count}
     end,function(result,err)

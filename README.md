@@ -1,5 +1,11 @@
 # ReadRSS
 
+## v1.0.7.1 — RSSHub native access credentials
+
+Custom instances support no authentication, legacy path keys, native `key=`, and route-specific `code=` (recommended). The latter computes the RSSHub-compatible MD5 of the upstream route pathname followed by the instance key; the master key is not written to saved subscription URLs. Health checks, reachability selection, refresh and subscription tests use the selected instance's credentials. Existing path-key profiles, subscriptions and cache remain intact. Route codes are reusable bearer credentials for their route; use HTTPS and a strong random key. Test new instances before retiring the existing endpoint.
+
+[Download v1.0.7.1](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7.1) · [Optional Android companion v1.0.7](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7)
+
 ## New in v1.0.7 (stable)
 
 - Optional **ReadRSS HTTP/3** companion for Android arm64 (Android 10+): the KOReader plugin stays lightweight. Download and install the companion APK once, in addition to updating the plugin ZIP. If BOOX automatically freezes new apps, unfreeze this helper in App Management.

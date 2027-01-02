@@ -34,7 +34,9 @@ function Scan.start(owner,feeds,settings,callback,config,all_feeds,alternate_onl
                     return Parser.probeFeed(candidate,alternate_only and {block=4,total=9,limit=8*1024*1024} or nil)
                 end,alternate_only)
             end
-            return Parser.probeFeed(feed)
+            local candidate,auth_err=Hub.directFeed(state.hub,feed)
+            if not candidate then return nil,auth_err end
+            return Parser.probeFeed(candidate)
         end,function(result,err)
             local row={feed=feed}
             if is_hub and result then

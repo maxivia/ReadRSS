@@ -1,5 +1,11 @@
 # ReadRSS
 
+## v1.0.7.1：RSSHub 官方密钥兼容
+
+自定义实例支持无密钥、原路径密钥、官方 `key=`、官方 `code=`。推荐 `code=`：仅按请求路由生成访问码，不把总密钥写进订阅地址。测试连接、本地可达优先、刷新及订阅测试均使用该实例自己的验证方式。旧路径配置、原订阅及缓存保持不变。访问码按 RSSHub 官方规则生成（路由路径 + 密钥的 MD5），它仍是可复用的单路由凭证；公网建议 HTTPS、强随机密钥。已有私有实例应先添加并测试新配置，再迁移，不要提前关闭旧入口。
+
+[下载 v1.0.7.1 正式版](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7.1) · [可选 HTTP/3 助手（沿用 v1.0.7）](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7)
+
 ## v1.0.7 · 可选 HTTP/3 网络助手
 
 - Android arm64（Android 10 及以上）可以额外安装一次 ReadRSS HTTP/3 助手 APK。ReadRSS 插件仍保持轻量；助手无需手动打开，也不用开启全局代理。若文石自动冻结新应用，请在应用管理中解除助手的冻结。
