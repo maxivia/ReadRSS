@@ -1,13 +1,13 @@
 # ReadRSS
 
-## New in v1.0.7-test.7 (pre-release)
+## New in v1.0.7 (stable)
 
 - Optional **ReadRSS HTTP/3** companion for Android arm64 (Android 10+): the KOReader plugin stays lightweight. Download and install the companion APK once, in addition to updating the plugin ZIP. If BOOX automatically freezes new apps, unfreeze this helper in App Management.
 - For a selected custom HTTPS RSSHub, ReadRSS automatically uses the authenticated local companion, with traditional HTTPS as a bounded fallback. Local HTTP instances keep their existing priority. No VPN, global proxy, background notification, or recurring manual action is required. HTTP/3 itself depends on network/server support.
 - The companion binds only to loopback, authenticates requests with an ephemeral token obtained through Android Binder, restricts each session to the selected hostname, validates HTTPS certificates against system CA roots, and does not upload diagnostics. Maximum two concurrent fetches and 8 MiB per response.
 - Verified on BOOX Leaf5 (Android 13) with Clash off: final candidate remote refresh 19/19 in 28 seconds, every response via HTTP/3; automatic local refresh 19/19 in 18 seconds.
 
-[Download test.7 and optional Android arm64 companion](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.7)
+[Download v1.0.7 and optional Android arm64 companion](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7)
 
 ## New in v1.0.7-test.6 (pre-release)
 
@@ -19,7 +19,7 @@ For device-side investigation only. Refresh feeds and share the diagnostic repor
 
 An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](https://github.com/qewer33/quickrss.koplugin). Designed for reading news on devices such as BOOX.
 
-[Full Chinese documentation](https://github.com/maxivia/ReadRSS/blob/test/v1.0.7-test.6/README.zh-CN.md)
+[Full Chinese documentation](https://github.com/maxivia/ReadRSS/blob/main/README.zh-CN.md)
 
 
 ## New in v1.0.7-test.3 (pre-release)
@@ -51,8 +51,8 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 - [Previous pre-release v1.0.7-test.2](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.2)
 - [Test ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.7-test.2/readrss.koplugin-v1.0.7-test.2.zip)
 
-- [Stable v1.0.6](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.6)
-- [Stable ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.6/readrss.koplugin-v1.0.6.zip)
+- [Previous stable v1.0.6](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.6)
+- [Previous stable ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.6/readrss.koplugin-v1.0.6.zip)
 - [Previous stable v1.0.5](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.5)
 
 ## Features

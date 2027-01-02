@@ -1,13 +1,13 @@
 # ReadRSS
 
-## v1.0.7-test.7 · 可选 HTTP/3 网络助手
+## v1.0.7 · 可选 HTTP/3 网络助手
 
 - Android arm64（Android 10 及以上）可以额外安装一次 ReadRSS HTTP/3 助手 APK。ReadRSS 插件仍保持轻量；助手无需手动打开，也不用开启全局代理。若文石自动冻结新应用，请在应用管理中解除助手的冻结。
 - 私有 HTTPS RSSHub 刷新时自动尝试 HTTP/3，无法使用时在总时限内回退普通 HTTPS。家中 HTTP 本地实例优先逻辑不变。
 - 助手仅监听本机回环地址，Android Binder 仅允许 KOReader 创建带随机凭据的会话，限制当前实例域名，保留系统 CA 证书校验，最多并发 2 个请求，单次响应不超过 8 MiB。
 - 最终候选真机验证：Leaf5 关闭 Clash，公网刷新 19/19（28 秒，全部 HTTP/3），自动内网刷新 19/19（18 秒）。HTTP/3 仍需要目标站点与当前网络支持。
 
-[测试版和可选助手 APK](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.7)
+[正式版和可选助手 APK](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7)
 
 ## v1.0.7-test.6 · 恢复网络诊断速度
 
