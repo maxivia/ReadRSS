@@ -1,0 +1,54 @@
+name: Publish ReadRSS v1.0.7.1
+on:
+  push:
+    branches:
+      - release-publish-v1.0.7.1
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: maxivia/ReadRSS
+      TARGET: 8b15823c1b0a199c0f1b1274147d83f0e2f4254c
+    steps:
+      - name: Fetch verified source and install Lua test dependencies
+        run: |
+          git clone --no-checkout https://github.com/maxivia/ReadRSS.git source
+          git -C source checkout --detach "$TARGET"
+          test "$(git -C source rev-parse HEAD)" = "$TARGET"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.3 lua-filesystem zip unzip
+      - name: Run regression suites and syntax check
+        working-directory: source
+        run: |
+          set -e
+          for test in tests/*.lua; do lua5.3 "$test"; done
+          find readrss.koplugin tests -name '*.lua' -print0 | xargs -0 -n 1 luac5.3 -p
+      - name: Package and verify optional unchanged companion
+        working-directory: source
+        run: |
+          set -e
+          sh scripts/package.sh
+          zipfile=dist/readrss.koplugin-v1.0.7.1.zip
+          test -s "$zipfile"
+          unzip -t "$zipfile"
+          gh release download v1.0.7 --repo "$GH_REPO" --pattern readrss-http3-arm64-v1.0.7.apk --dir dist
+          echo '8643e1da9d724da511ab666799951214e7acea6b956348067b824ff6b0f2bcc2  dist/readrss-http3-arm64-v1.0.7.apk' | sha256sum -c -
+          sha256sum dist/*
+      - name: Publish official release
+        working-directory: source
+        run: |
+          set -e
+          if gh release view v1.0.7.1 --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Release already exists; not replacing any assets."
+            exit 1
+          fi
+          gh release create v1.0.7.1 dist/readrss.koplugin-v1.0.7.1.zip dist/readrss-http3-arm64-v1.0.7.apk --repo "$GH_REPO" --target "$TARGET" --title "ReadRSS v1.0.7.1" --latest --notes '## RSSHub 官方密钥兼容
+          - 新增无密钥、旧路径密钥、官方 Key、官方 Code 验证模式。
+          - 官方 Code 按路由生成访问码；测试连接、局域网优先、刷新和订阅测试使用所选实例的验证方式。
+          - 保留原订阅、缓存及旧路径配置；诊断隐藏密钥和访问码。
+          - HTTP/3 助手沿用 v1.0.7，无需重装。先测试新实例，再停用旧入口。
+          - 云端回归测试通过；本次新功能仍待 BOOX 真机验证。'
