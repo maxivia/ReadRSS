@@ -92,18 +92,6 @@ function N.get(url, opts)
             local reset_dns=N._custom_dns and dns and pcall(dns.uninstall)
             ok,code,headers,status,body=perform(true)
             if reset_dns then pcall(dns.install) end
-            if not ok and opts.compat_https and N.connectionReset(code) then
-                local left=budget-(os.time()-started)
-                if left>=2 then
-                    Trace.mark("compat.turbo begin budget="..left.."s")
-                    local C=require("readrss/data/https_compat")
-                    local compat_ok,compat_code,compat_body,compat_headers=pcall(C.get,current,{total=left,block=opts.block,limit=opts.limit,accept=opts.accept})
-                    if compat_ok and compat_code then
-                        Trace.mark("compat.http.status="..compat_code.." bytes="..#compat_body)
-                        ok,code,body,headers,status=true,compat_code,compat_body,compat_headers,nil
-                    else Trace.mark("compat.turbo fail="..(compat_ok and tostring(compat_body) or "internal")) end
-                end
-            end
             if not ok then return nil,"TLS 1.2 重连失败 · "..tostring(code) end
         end
         if not ok then return nil,code end

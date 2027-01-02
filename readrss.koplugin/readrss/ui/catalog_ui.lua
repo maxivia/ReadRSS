@@ -386,7 +386,7 @@ function Controller:_bindingActions(base,profile,from_binding)
         UIManager:show(dlg)
         Worker:submit(owner,1,Network.FEED_WORKER,function()
             Network.applyCustomDNS(Config.getArticleSettings())
-            local body,err=Network.get(base.."/healthz",{block=12,total=25,limit=2048,accept="text/plain",no_redirect=true,compat_https=base:match("^https://")~=nil})
+            local body,err=Network.get(base.."/healthz",{block=12,total=25,limit=2048,accept="text/plain",no_redirect=true})
             if type(body)=="string" and body:match("^%s*(.-)%s*$"):lower()=="ok" then return true end
             return nil,err or "RSSHub /healthz 响应不符"
         end,function(ok,err)

@@ -1,12 +1,10 @@
 # ReadRSS
 
-## v1.0.7-test.5 · HTTPS 兼容测试版
+## v1.0.7-test.6 · 恢复网络诊断速度
 
-[测试版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.5) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.7-test.5/readrss.koplugin-v1.0.7-test.5.zip)
+[测试版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.6) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.7-test.6/readrss.koplugin-v1.0.7-test.6.zip)
 
-- 私有 HTTPS 原有两次连接均被重置时，在原时间预算内尝试另一套 Turbo HTTP 客户端；严格验证证书及域名，禁止明文降级及自动跳转，不记录密钥。文石版 Turbo 底层仍是 LuaSec，需真机验证。普通订阅不受影响。
-
-- 47 项单元/数据及 54 项模拟集成检查通过，79 个 Lua 文件语法检查通过。
+- 撤回 test.5 的 Turbo 兼容实验。真机发现域名证书校验不兼容且等待过长；恢复 test.4 原有请求路径及脱敏诊断日志，不关闭验证，不变动订阅与缓存。原始握手问题仍待排查。
 
 ## v1.0.7-test.4 · 网络诊断测试版
 

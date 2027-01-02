@@ -1,10 +1,8 @@
 # ReadRSS
 
-## New in v1.0.7-test.5 (pre-release)
+## New in v1.0.7-test.6 (pre-release)
 
-- Experimental bounded Turbo HTTP fallback for a selected private HTTPS instance after both normal TLS attempts reset; strict CA and hostname verification, no HTTP downgrade, no automatic redirects, no sensitive logs. On BOOX Turbo still uses LuaSec, so on-device verification is necessary. Ordinary feeds retain the original path.
-
-- 47 unit/data and 54 simulated integration checks passed; 79 Lua files syntax-checked.
+- Revert the experimental Turbo compatibility fallback from test.5: physical BOOX testing showed a hostname-verification incompatibility and long delays. Restore the test.4 network path and keep its diagnostic report. No security verification is disabled. The original network handshake issue remains under investigation.
 
 ## New in v1.0.7-test.4 (pre-release)
 
@@ -12,7 +10,7 @@ For device-side investigation only. Refresh feeds and share the diagnostic repor
 
 An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](https://github.com/qewer33/quickrss.koplugin). Designed for reading news on devices such as BOOX.
 
-[Full Chinese documentation](https://github.com/maxivia/ReadRSS/blob/test/v1.0.7-test.5/README.zh-CN.md)
+[Full Chinese documentation](https://github.com/maxivia/ReadRSS/blob/test/v1.0.7-test.6/README.zh-CN.md)
 
 
 ## New in v1.0.7-test.3 (pre-release)
@@ -33,8 +31,8 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 
 ## Downloads
 
-- [Pre-release v1.0.7-test.5](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.5)
-- [Test ZIP v1.0.7-test.5](https://github.com/maxivia/ReadRSS/releases/download/v1.0.7-test.5/readrss.koplugin-v1.0.7-test.5.zip)
+- [Pre-release v1.0.7-test.6](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.6)
+- [Test ZIP v1.0.7-test.6](https://github.com/maxivia/ReadRSS/releases/download/v1.0.7-test.6/readrss.koplugin-v1.0.7-test.6.zip)
 
 - [Pre-release v1.0.7-test.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.4)
 - [Test ZIP v1.0.7-test.4](https://github.com/maxivia/ReadRSS/releases/download/v1.0.7-test.4/readrss.koplugin-v1.0.7-test.4.zip)
