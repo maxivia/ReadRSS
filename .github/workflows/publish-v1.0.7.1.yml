@@ -20,7 +20,7 @@ jobs:
           git -C source checkout --detach "$TARGET"
           test "$(git -C source rev-parse HEAD)" = "$TARGET"
           sudo apt-get update -qq
-          sudo apt-get install -y -qq lua5.3 lua-filesystem zip unzip
+          sudo apt-get install -y -qq lua5.3 lua-filesystem lua-socket lua-sec zip unzip
       - name: Run regression suites and syntax check
         working-directory: source
         run: |
