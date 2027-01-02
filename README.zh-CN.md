@@ -1,5 +1,11 @@
 # ReadRSS
 
+## v1.0.7-test.4 · 网络诊断测试版
+
+刷新后分享诊断报告即可查看每条订阅的网络阶段与并发信息。日志不记录密钥、正文、请求头，不自动上传。45 项单元/数据、54 项模拟集成检查通过，待真机排查。
+
+[测试版下载](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.4) · [ZIP](https://github.com/maxivia/ReadRSS/releases/download/v1.0.7-test.4/readrss.koplugin-v1.0.7-test.4.zip)
+
 
 ## v1.0.7-test.3 · 私有实例与连接稳定性（测试版）
 

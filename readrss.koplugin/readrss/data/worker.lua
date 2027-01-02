@@ -6,6 +6,7 @@ local DataStorage = require("datastorage")
 local lfs = require("libs/libkoreader-lfs")
 local buffer = require("string.buffer")
 local logger = require("logger")
+local Trace = require("readrss/data/network_trace")
 local Memory = require("readrss/data/memory")
 local dir = DataStorage:getDataDir() .. "/readrss/workers"
 lfs.mkdir(dir)
@@ -14,6 +15,7 @@ local session = tostring(os.time()) .. "-" .. tostring({}):gsub("[^%w]", "")
 local function clean(job)
     os.remove(job.path)
     os.remove(job.path .. ".tmp")
+    os.remove(job.path .. ".net")
 end
 local function result(job)
     local f = io.open(job.path, "rb")
@@ -26,9 +28,9 @@ local function result(job)
     if out.ok then return out.value, out.err end
     return nil, out.err or "Worker failed"
 end
-local function notify(job, value, err)
+local function notify(job, value, err, trace)
     if job.cancelled then return end
-    local ok, why = pcall(job.callback, value, err)
+    local ok, why = pcall(job.callback, value, err, trace)
     if not ok then logger.warn("QuickRSS worker callback:", why) end
 end
 function Worker:_schedule()
@@ -41,8 +43,18 @@ function Worker:_schedule()
 end
 function Worker:_start(job)
     clean(job)
+    job.concurrent=#self.running+1
+    job.cap=tonumber(type(job.owner)=="table" and job.owner.network_limit) or self.max
     local ok, pid = pcall(ffiutil.runInSubProcess, function()
+        if job.trace then
+            Trace.begin(job.path..".net")
+            Trace.mark("worker begin UTC="..os.date("!%Y-%m-%dT%H:%M:%SZ").." running="..job.concurrent.." cap="..job.cap)
+        end
         local good, value, err = pcall(job.task)
+        if job.trace then
+            Trace.mark(good and "worker return" or "worker exception="..Trace.kind(value))
+            Trace.finish()
+        end
         local out = good and {ok=true, value=value, err=err} or {ok=false, err=tostring(value)}
         local enc_ok, bytes = pcall(buffer.encode, out)
         if enc_ok and #bytes <= 16 * 1024 * 1024 then
@@ -71,8 +83,15 @@ function Worker:_poll()
             local value, err
             if job.timed_out then err = "Request timed out"
             elseif not job.cancelled then value, err = result(job) end
+            local trace
+            if job.trace then
+                local f=io.open(job.path..".net","rb")
+                if f then trace=f:read(Trace.MAX_BYTES);f:close() end
+                trace=(trace or "")..(job.timed_out and "worker deadline reached\n" or "")
+                if trace=="" then trace="worker trace unavailable" end
+            end
             clean(job)
-            notify(job, value, err)
+            notify(job, value, err, trace)
         elseif not job.cancelled and not job.timed_out and os.time() - job.started >= job.timeout then
             job.timed_out = true
             ffiutil.terminateSubProcess(job.pid)
@@ -106,10 +125,10 @@ function Worker:_poll()
     end
     self:_schedule()
 end
-function Worker:submit(owner, priority, timeout, task, callback)
+function Worker:submit(owner, priority, timeout, task, callback, trace)
     self.seq = self.seq + 1
     table.insert(self.pending, {
-        owner=owner, priority=priority, timeout=timeout, task=task, callback=callback,
+        owner=owner, priority=priority, timeout=timeout, task=task, callback=callback, trace=trace,
         path=dir .. "/" .. session .. "-" .. self.seq .. ".bin",
     })
     if not self.awake then

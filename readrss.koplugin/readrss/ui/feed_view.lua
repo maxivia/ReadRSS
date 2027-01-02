@@ -537,6 +537,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
             local origin=Hub.actualOrigin(state.hub,feed.url)
             local host=Network.host(feed.url:match("^https?://") and feed.url or ("https://"..feed.url))
             local attempt=0
+            local traces={}
             local is_hub=Hub.match(state.hub,feed.url)~=nil
             local function submit()
             attempt=attempt+1
@@ -549,7 +550,8 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                     end)
                 end
                 return Parser.fetchFeed(feed,settings.items_per_feed)
-            end,function(articles,err)
+            end,function(articles,err,trace)
+                if trace and #traces<2 then traces[#traces+1]=trace end
                 if self._closed or self._refresh~=state then return end
                 local effective
                 -- A killed worker has no outcome, but its planned address is
@@ -618,7 +620,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                     state.failed_feeds[#state.failed_feeds+1]=feed
                 end
                 if #state.feed_details<500 then
-                    local detail={name=feed.name,ok=articles~=nil,requested=effective or Hub.diagnosticURL(state.hub,feed.url)}
+                    local detail={name=feed.name,ok=articles~=nil,requested=effective or Hub.diagnosticURL(state.hub,feed.url),network_trace=table.concat(traces,"\n-- worker retry --\n")}
                     if articles then
                         detail.received=stats and stats.received or #articles
                         detail.readable=stats and stats.readable or #articles
@@ -665,7 +667,7 @@ function QuickRSSUI:_fetch(retry_only, source, record, instance_override)
                         or (state.failed==state.total and "更新失败，请查看刷新结果。"
                         or "更新结束，部分订阅未更新。请查看刷新结果。")))
                 end
-            end)
+            end,true)
             end
             if is_hub then hub_jobs[#hub_jobs+1]=submit else submit() end
         end
@@ -999,7 +1001,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "ReadRSS v1.0.7-test.3\n"
+        text = "ReadRSS v1.0.7-test.4\n"
             .. "by qewer33 · 奔奔优化版\n\n"
             .. "今日新闻、音量键阅读、RSSHub 官方订阅中心。\n"
             .. "订阅文件：koreader/readrss/feeds.opml。\n"

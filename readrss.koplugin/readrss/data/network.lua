@@ -1,5 +1,6 @@
 -- One bounded HTTP/HTTPS client for feeds and images. No HTTP downgrade or
 -- retry of rejected requests; explicit cross-protocol redirects.
+local Trace=require("readrss/data/network_trace")
 local N={FEED_BLOCK=12,FEED_TOTAL=25,FEED_WORKER=32}
 function N.feedOptions()
     return {block=N.FEED_BLOCK,total=N.FEED_TOTAL,limit=8*1024*1024}
@@ -40,9 +41,12 @@ function N.get(url, opts)
         local socketutil=require("socketutil")
         local function perform(tls12)
             local chunks,size={},0
+            local first_body=true
             local remaining=budget-(os.time()-started)
             if remaining<=0 then return false,"Request timed out" end
             socketutil:set_timeout(math.min(opts.block or 5,remaining),remaining)
+            Trace.mark("request "..protocol.." tls="..(tls12 and "1.2" or "auto").." dns="..((N._custom_dns and not tls12) and "custom" or "system").." budget="..remaining.."s")
+            local restore=Trace.instrument(protocol)
             local ok,result,code,headers,status=pcall(http.request,{
                 url=current, method="GET",redirect=false,
                 -- LuaSec's normal negotiation and SNI are retained. Only
@@ -56,6 +60,7 @@ function N.get(url, opts)
                     if err then return nil,err end
                     if os.time()-started>=budget then return nil,"sink timeout" end
                     if chunk then
+                        if first_body then Trace.mark("http.body_first");first_body=false end
                         size=size+#chunk
                         if size>(opts.limit or 8*1024*1024) then return nil,"Response too large" end
                         chunks[#chunks+1]=chunk
@@ -63,7 +68,14 @@ function N.get(url, opts)
                     return 1
                 end,
             })
+            restore()
             socketutil:reset_timeout()
+            if not ok or not result then Trace.mark("http.request fail="..Trace.kind(ok and code or result).." bytes="..size)
+            else
+                Trace.mark("http.status="..(tonumber(code) or 0).." bytes="..size)
+                local ray=headers and (headers["cf-ray"] or headers["CF-Ray"])
+                if type(ray)=="string" and #ray<64 and ray:match("^[%x]+%-[%a]+$") then Trace.mark("cf-ray="..ray) end
+            end
             if not ok then return false,tostring(result) end
             if not result then return false,tostring(code) end
             return true,code,headers,status,table.concat(chunks)
@@ -72,6 +84,7 @@ function N.get(url, opts)
         if not ok and protocol=="https" and not retried_tls and
             N.connectionReset(code) and budget-(os.time()-started)>1 then
             retried_tls=true
+            Trace.mark("retry tls1.2")
             -- Custom DNS can choose a different Cloudflare edge than the
             -- device browser. One bounded system-DNS retry is useful only
             -- after a reset. Restore the worker's configured DNS afterwards.

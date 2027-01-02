@@ -9,7 +9,7 @@ local DataStorage=require("datastorage")
 local M={}
 local function toast(text)UIManager:show(Notification:new{text=text})end
 function M.open(record,skip_native)
-    local text=Report.format(record,"1.0.7-test.3")
+    local text=Report.format(record,"1.0.7-test.4")
     local can=false
     if not skip_native and type(Device.canShareText)=="function" and type(Device.doShareText)=="function" then
         local ok,supported=pcall(Device.canShareText,Device)
@@ -43,7 +43,7 @@ function M.open(record,skip_native)
     end
     buttons[#buttons+1]={{text="复制报告",callback=copy},{text="保存报告",callback=save}}
     buttons[#buttons+1]={{text="取消",callback=function()UIManager:close(dialog)end}}
-    dialog=ButtonDialog:new{title="分享诊断报告\n仅包含更新结果、实例和错误信息；请自行选择接收人。",buttons=buttons}
+    dialog=ButtonDialog:new{title="分享诊断报告\n包含更新结果及脱敏网络阶段；不记录密钥，请自行选择接收人。",buttons=buttons}
     UIManager:show(dialog)
 end
 return M

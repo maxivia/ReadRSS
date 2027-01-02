@@ -1,8 +1,12 @@
 # ReadRSS
 
+## New in v1.0.7-test.4 (pre-release)
+
+For device-side investigation only. Refresh feeds and share the diagnostic report with sanitized TCP/TLS/HTTP timings and worker concurrency. No automatic upload. 45 unit/data and 54 simulated integration checks passed; physical device investigation pending.
+
 An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](https://github.com/qewer33/quickrss.koplugin). Designed for reading news on devices such as BOOX.
 
-[Full Chinese documentation](https://github.com/maxivia/ReadRSS/blob/test/v1.0.7-test.3/README.zh-CN.md)
+[Full Chinese documentation](https://github.com/maxivia/ReadRSS/blob/test/v1.0.7-test.4/README.zh-CN.md)
 
 
 ## New in v1.0.7-test.3 (pre-release)
@@ -22,6 +26,9 @@ An independent, e-ink-friendly RSS reader for KOReader, based on [QuickRSS](http
 75 Lua files syntax-checked; 39 unit and 52 simulated integration checks passed. Physical BOOX testing is pending. Back up the local ReadRSS data before first use if older non-starred articles matter.
 
 ## Downloads
+
+- [Pre-release v1.0.7-test.4](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.4)
+- [Test ZIP v1.0.7-test.4](https://github.com/maxivia/ReadRSS/releases/download/v1.0.7-test.4/readrss.koplugin-v1.0.7-test.4.zip)
 
 - [Pre-release v1.0.7-test.3](https://github.com/maxivia/ReadRSS/releases/tag/v1.0.7-test.3)
 - [Test ZIP v1.0.7-test.3](https://github.com/maxivia/ReadRSS/releases/download/v1.0.7-test.3/readrss.koplugin-v1.0.7-test.3.zip)

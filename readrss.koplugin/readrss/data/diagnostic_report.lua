@@ -1,6 +1,6 @@
 -- Generate a concise report from locally stored refresh data only.
 -- No article bodies, account credentials, complete OPML or automatic upload.
-local R={MAX_BYTES=49152}
+local R={MAX_BYTES=98304}
 local function clean(value)
     if type(value)~="string" then return "" end
     return value:gsub("[%c]"," "):gsub("%s+"," ")
@@ -60,6 +60,9 @@ function R.format(record,version)
             local status=d.ok and ("返回 "..d.received.."；有效 "..d.readable.."；新增 "..d.added) or errorText(d.error)
             if d.cache_status then status=status.."；RSSHub cache="..d.cache_status end
             if not add(clean(d.name).."："..status.."\n  "..safeAddress(d.requested)) then break end
+            if type(d.network_trace)=="string" and d.network_trace~="" then
+                if not add("  网络阶段（毫秒）\n"..d.network_trace:sub(1,12500)) then break end
+            end
         end
     else
         for _,err in ipairs(record.errors or {}) do if not add(errorText(err)) then break end end

@@ -27,6 +27,7 @@ function History.snapshot(state)
         if type(d)=="table" then
             r.feed_details[#r.feed_details+1]={name=str(d.name,300),ok=d.ok==true,
                 requested=str(d.requested,600),error=str(d.error,1000),
+                network_trace=type(d.network_trace)=="string" and str(d.network_trace,12500) or nil,
                 received=n(d.received),readable=n(d.readable),added=n(d.added),
                 cache_status=(d.cache_status=="HIT" or d.cache_status=="MISS") and d.cache_status or nil}
         end
